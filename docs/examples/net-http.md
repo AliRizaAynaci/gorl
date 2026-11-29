@@ -32,6 +32,7 @@ headers; positive reset and retry durations add their corresponding headers.
 
 ## Production cautions
 
-`KeyByIP()` reads forwarding headers without validating the proxy. Normalize
-them at a trusted edge or provide a topology-aware key function. Always provide
-`Options.KeyFunc`; it is required by the standard-library adapter.
+The example uses `KeyByRemoteAddr()`, which ignores forwarding headers and keys
+requests by the immediate peer address. When running behind a reverse proxy, use
+`KeyByForwardedIP(trustedProxies...)` with your proxy IPs or CIDRs instead of
+the deprecated `KeyByIP()` helper.

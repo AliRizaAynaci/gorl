@@ -208,7 +208,7 @@ limiter, _ := gorl.New(core.Config{
 
 mux := http.NewServeMux()
 mux.Handle("/api/", mw.RateLimit(limiter, mw.Options{
-  KeyFunc: mw.KeyByIP(),
+  KeyFunc: mw.KeyByRemoteAddr(),
 }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
   w.Write([]byte("OK"))
 })))
@@ -231,9 +231,11 @@ adds `RateLimit-Reset` and `Retry-After` when the limiter returns a reliable
 duration.
 
 **Available Key Extractors:**
-- `mw.KeyByIP()` — client IP (supports `X-Forwarded-For`, `X-Real-Ip`)
+- `mw.KeyByRemoteAddr()` — immediate peer IP from `RemoteAddr` (default when `KeyFunc` is omitted; ignores forwarding headers)
+- `mw.KeyByForwardedIP(trustedProxies...)` — client IP from `X-Forwarded-For` / `X-Real-Ip` only when the immediate peer matches a trusted proxy IP or CIDR
 - `mw.KeyByHeader("X-API-Key")` — any request header
 - `mw.KeyByPath()` — IP + request path (per-endpoint limiting)
+- `mw.KeyByIP()` — *(deprecated)* legacy extractor that trusts `X-Forwarded-For` and `X-Real-Ip` without proxy validation
 
 ### HTTP Middleware (Resource-Scoped)
 
@@ -251,7 +253,7 @@ resourceLimiter, _ := gorl.NewResourceLimiter(core.ResourceConfig{
 })
 
 mux.Handle("/", mw.RateLimitByResource(resourceLimiter, mw.Options{
-  KeyFunc:      mw.KeyByIP(),
+  KeyFunc:      mw.KeyByRemoteAddr(),
   ResourceFunc: mw.ResourceByPath(),
 }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
   w.Write([]byte("OK"))

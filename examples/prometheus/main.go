@@ -32,7 +32,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.Handle("/api/", mw.RateLimit(limiter, mw.Options{
-		KeyFunc: mw.KeyByIP(),
+		KeyFunc: mw.KeyByRemoteAddr(),
 	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "allowed")
 	})))

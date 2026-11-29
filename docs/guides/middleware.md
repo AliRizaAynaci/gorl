@@ -62,7 +62,7 @@ func main() {
     })
 
     handler := mw.RateLimit(limiter, mw.Options{
-        KeyFunc: mw.KeyByIP(),
+        KeyFunc: mw.KeyByRemoteAddr(),
     }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
         w.Write([]byte("ok"))
     }))
@@ -73,9 +73,11 @@ func main() {
 
 ### Built-in Key Extractors
 
-- `mw.KeyByIP()`
+- `mw.KeyByRemoteAddr()` — immediate peer IP from `RemoteAddr` (default when `KeyFunc` is nil; ignores forwarding headers)
+- `mw.KeyByForwardedIP(trustedProxies...)` — client IP from `X-Forwarded-For` or `X-Real-Ip` validated against trusted proxy IPs or CIDRs
 - `mw.KeyByHeader("X-API-Key")`
 - `mw.KeyByPath()`
+- `mw.KeyByIP()` — *(deprecated)* trusts forwarding headers unconditionally
 
 ### Resource-Scoped `net/http`
 
@@ -93,18 +95,20 @@ resourceLimiter, _ := gorl.NewResourceLimiter(core.ResourceConfig{
 })
 
 handler := mw.RateLimitByResource(resourceLimiter, mw.Options{
-    KeyFunc:      mw.KeyByIP(),
+    KeyFunc:      mw.KeyByRemoteAddr(),
     ResourceFunc: mw.ResourceByPath(),
 }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
     w.Write([]byte("ok"))
 }))
 ```
 
-### Important Note
+### Default Key Extraction and Proxy Trust
 
-`middleware/http` expects `Options.KeyFunc` to be provided by the caller.
-Passing a zero-value `Options` causes a nil-function panic when a request is
-handled. Treat the key extractor as required constructor input.
+If `Options.KeyFunc` is omitted, `middleware/http` defaults to
+`KeyByRemoteAddr()`, which uses only `r.RemoteAddr` and ignores forwarding
+headers. When running behind a reverse proxy or load balancer, configure
+`KeyByForwardedIP("10.0.0.0/8", "127.0.0.1")` with your trusted proxy IPs or
+CIDRs so client-supplied `X-Forwarded-For` values cannot spoof rate-limit keys.
 
 ## Gin
 
@@ -113,7 +117,8 @@ r := gin.Default()
 r.Use(ginmw.RateLimit(limiter))
 ```
 
-If `KeyFunc` is omitted, Gin defaults to `c.ClientIP()`.
+If `KeyFunc` is omitted, Gin defaults to `c.ClientIP()` (configure
+`r.SetTrustedProxies(...)` to match your proxy topology).
 For resource-scoped limiting, `RateLimitByResource` defaults to `c.FullPath()`
 when available and falls back to `c.Request.URL.Path`.
 
@@ -124,7 +129,8 @@ app := fiber.New()
 app.Use(fibermw.RateLimit(limiter))
 ```
 
-If `KeyFunc` is omitted, Fiber defaults to `c.IP()`.
+If `KeyFunc` is omitted, Fiber defaults to `c.IP()` (configure Fiber's
+`EnableTrustedProxyCheck` and `TrustedProxies` when behind a reverse proxy).
 For resource-scoped limiting, `RateLimitByResource` defaults to `c.Path()`.
 
 ## Echo
@@ -134,7 +140,8 @@ e := echo.New()
 e.Use(echomw.RateLimit(limiter))
 ```
 
-If `KeyFunc` is omitted, Echo defaults to `c.RealIP()`.
+If `KeyFunc` is omitted, Echo defaults to `c.RealIP()` (configure
+`e.IPExtractor` for your trusted proxy topology).
 For resource-scoped limiting, `RateLimitByResource` defaults to `c.Path()`
 when available and falls back to `c.Request().URL.Path`.
 

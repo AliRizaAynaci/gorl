@@ -29,7 +29,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", mw.RateLimit(limiter, mw.Options{
-		KeyFunc: mw.KeyByIP(),
+		KeyFunc: mw.KeyByRemoteAddr(),
 	}, handler))
 
 	log.Println("Listening on :8080")

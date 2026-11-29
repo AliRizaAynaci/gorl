@@ -6,8 +6,8 @@
 //	limiter, _ := gorl.New(core.Config{...})
 //	mux := http.NewServeMux()
 //	mux.Handle("/api/", middleware.RateLimit(limiter, middleware.Options{
-//	    KeyFunc: middleware.KeyByIP,
-//	}))
+//	    KeyFunc: middleware.KeyByRemoteAddr(),
+//	}, myHandler))
 //	http.ListenAndServe(":8080", mux)
 package middleware
 
@@ -17,6 +17,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/AliRizaAynaci/gorl/v2/core"
@@ -39,7 +40,7 @@ type ErrorHandler func(w http.ResponseWriter, r *http.Request, err error)
 // Options configures the rate-limiting middleware behavior.
 type Options struct {
 	// KeyFunc extracts the rate-limiting key from the request.
-	// Required. Use KeyByIP, KeyByHeader, or a custom function.
+	// Defaults to KeyByRemoteAddr if nil.
 	KeyFunc KeyFunc
 
 	// OnDenied is called when a request exceeds the rate limit.
@@ -69,8 +70,94 @@ func (o Options) shouldSetHeaders() bool {
 
 // --- Built-in Key Extractors ---
 
+// KeyByRemoteAddr returns a KeyFunc that extracts the immediate peer IP address
+// from r.RemoteAddr, ignoring X-Forwarded-For and X-Real-Ip headers.
+//
+// This is the safest default when the application receives connections directly
+// from clients or when proxy trust is not configured.
+func KeyByRemoteAddr() KeyFunc {
+	return func(r *http.Request) string {
+		host := remoteAddrHost(r.RemoteAddr)
+		if addr, err := netip.ParseAddr(host); err == nil {
+			return addr.Unmap().String()
+		}
+		return host
+	}
+}
+
+// KeyByForwardedIP returns a KeyFunc that extracts the client IP from
+// X-Forwarded-For or X-Real-Ip only when the immediate peer (r.RemoteAddr)
+// matches one of the configured trustedProxies (IP addresses or CIDR prefixes).
+//
+// When the peer is trusted and X-Forwarded-For is present, the header chain is
+// scanned from right to left and the first valid, non-trusted IP is returned.
+// If the peer is not trusted, or if forwarding headers are absent or malformed,
+// it falls back to the immediate peer IP from r.RemoteAddr.
+func KeyByForwardedIP(trustedProxies ...string) (KeyFunc, error) {
+	prefixes, err := parseTrustedProxies(trustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	return func(r *http.Request) string {
+		peerHost := remoteAddrHost(r.RemoteAddr)
+		peerAddr, err := netip.ParseAddr(peerHost)
+		if err != nil {
+			return peerHost
+		}
+		peerAddr = peerAddr.Unmap()
+		peerCanonical := peerAddr.String()
+
+		if !isTrustedProxy(peerAddr, prefixes) {
+			return peerCanonical
+		}
+
+		if xffValues := r.Header.Values("X-Forwarded-For"); len(xffValues) > 0 {
+			var leftmostValid netip.Addr
+			hasToken := false
+
+			for i := len(xffValues) - 1; i >= 0; i-- {
+				parts := strings.Split(xffValues[i], ",")
+				for j := len(parts) - 1; j >= 0; j-- {
+					token := strings.TrimSpace(parts[j])
+					addr, err := netip.ParseAddr(token)
+					if err != nil {
+						return peerCanonical
+					}
+					addr = addr.Unmap()
+					hasToken = true
+					leftmostValid = addr
+					if !isTrustedProxy(addr, prefixes) {
+						return addr.String()
+					}
+				}
+			}
+
+			if hasToken {
+				return leftmostValid.String()
+			}
+		}
+
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-Ip")); xri != "" {
+			if addr, err := netip.ParseAddr(xri); err == nil {
+				return addr.Unmap().String()
+			}
+			return peerCanonical
+		}
+
+		return peerCanonical
+	}, nil
+}
+
 // KeyByIP returns a KeyFunc that extracts the client IP address.
 // It checks X-Forwarded-For and X-Real-Ip headers before falling back to RemoteAddr.
+//
+// Warning: KeyByIP trusts forwarding headers unconditionally without verifying
+// whether the immediate peer is a trusted proxy. Clients can spoof these headers
+// unless an upstream reverse proxy strips or overwrites them.
+//
+// Deprecated: Use KeyByRemoteAddr for direct client connections or
+// KeyByForwardedIP when running behind trusted reverse proxies.
 func KeyByIP() KeyFunc {
 	return func(r *http.Request) string {
 		// Check X-Forwarded-For first (proxied requests)
@@ -88,11 +175,7 @@ func KeyByIP() KeyFunc {
 		}
 
 		// Fall back to RemoteAddr (strip port)
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			return r.RemoteAddr
-		}
-		return ip
+		return remoteAddrHost(r.RemoteAddr)
 	}
 }
 
@@ -106,6 +189,10 @@ func KeyByHeader(header string) KeyFunc {
 
 // KeyByPath returns a KeyFunc that combines client IP with the request path,
 // enabling per-endpoint rate limiting.
+//
+// Note: KeyByPath uses KeyByIP for backward compatibility. For proxy-aware
+// per-endpoint rate limiting, prefer RateLimitByResource with KeyByRemoteAddr
+// or KeyByForwardedIP.
 func KeyByPath() KeyFunc {
 	ipFunc := KeyByIP()
 	return func(r *http.Request) string {
@@ -124,15 +211,17 @@ func ResourceByPath() ResourceFunc {
 
 // RateLimit returns an http.Handler middleware that applies rate limiting.
 //
-// For every incoming request, it extracts a key using opts.KeyFunc,
-// calls limiter.Allow, and either passes the request to the next handler
-// or returns a 429 Too Many Requests response.
+// For every incoming request, it extracts a key using opts.KeyFunc (defaulting
+// to KeyByRemoteAddr if nil), calls limiter.Allow, and either passes the request
+// to the next handler or returns a 429 Too Many Requests response.
 //
 // Standard rate-limit headers (RateLimit-Limit, RateLimit-Remaining,
 // RateLimit-Reset, Retry-After) are set on all responses by default.
 func RateLimit(limiter core.Limiter, opts Options, next http.Handler) http.Handler {
+	keyFunc := opts.keyFunc()
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := opts.KeyFunc(r)
+		key := keyFunc(r)
 
 		res, err := limiter.Allow(r.Context(), key)
 		if err != nil {
@@ -167,13 +256,15 @@ func RateLimit(limiter core.Limiter, opts Options, next http.Handler) http.Handl
 // RateLimitByResource returns an http.Handler middleware that applies resource-scoped rate limiting.
 //
 // For every incoming request, it extracts both a resource using opts.ResourceFunc
-// and a key using opts.KeyFunc, calls limiter.AllowResource, and either passes the
-// request to the next handler or returns a 429 Too Many Requests response.
+// and a key using opts.KeyFunc (defaulting to KeyByRemoteAddr if nil), calls
+// limiter.AllowResource, and either passes the request to the next handler or
+// returns a 429 Too Many Requests response.
 func RateLimitByResource(limiter core.ResourceLimiter, opts Options, next http.Handler) http.Handler {
+	keyFunc := opts.keyFunc()
 	resourceFunc := opts.resourceFunc()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := opts.KeyFunc(r)
+		key := keyFunc(r)
 		resource := resourceFunc(r)
 
 		res, err := limiter.AllowResource(r.Context(), resource, key)
@@ -263,9 +354,59 @@ func WithContext(key string, val interface{}, inner KeyFunc) KeyFunc {
 	}
 }
 
+func (o Options) keyFunc() KeyFunc {
+	if o.KeyFunc == nil {
+		return KeyByRemoteAddr()
+	}
+	return o.KeyFunc
+}
+
 func (o Options) resourceFunc() ResourceFunc {
 	if o.ResourceFunc == nil {
 		return ResourceByPath()
 	}
 	return o.ResourceFunc
+}
+
+func remoteAddrHost(remoteAddr string) string {
+	ip, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return strings.TrimSpace(remoteAddr)
+	}
+	return ip
+}
+
+func parseTrustedProxies(trustedProxies []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(trustedProxies))
+	for _, raw := range trustedProxies {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return nil, fmt.Errorf("%w: trusted proxy entry must not be empty", core.ErrConfigInvalid)
+		}
+		if strings.Contains(s, "/") {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return nil, fmt.Errorf("%w: invalid trusted proxy CIDR %q: %v", core.ErrConfigInvalid, raw, err)
+			}
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid trusted proxy IP %q: %v", core.ErrConfigInvalid, raw, err)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
+}
+
+func isTrustedProxy(addr netip.Addr, prefixes []netip.Prefix) bool {
+	addr = addr.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
