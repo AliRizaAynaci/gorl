@@ -25,6 +25,10 @@ func New(cfg core.Config) (core.Limiter, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	constructor, ok := strategyRegistry[cfg.Strategy]
+	if !ok {
+		return nil, core.ErrUnknownStrategy
+	}
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 
 	store, err := newStore(cfg.RedisURL)
@@ -32,10 +36,6 @@ func New(cfg core.Config) (core.Limiter, error) {
 		return nil, err
 	}
 
-	constructor, ok := strategyRegistry[cfg.Strategy]
-	if !ok {
-		return nil, core.ErrUnknownStrategy
-	}
 	return constructor(cfg, store), nil
 }
 
@@ -45,17 +45,15 @@ func NewResourceLimiter(cfg core.ResourceConfig) (core.ResourceLimiter, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	constructor, ok := strategyRegistry[cfg.Strategy]
+	if !ok {
+		return nil, core.ErrUnknownStrategy
+	}
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 
 	store, err := newStore(cfg.RedisURL)
 	if err != nil {
 		return nil, err
-	}
-
-	constructor, ok := strategyRegistry[cfg.Strategy]
-	if !ok {
-		_ = store.Close()
-		return nil, core.ErrUnknownStrategy
 	}
 
 	return newResourceRouter(cfg, store, constructor), nil

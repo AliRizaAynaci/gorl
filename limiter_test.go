@@ -86,9 +86,27 @@ func TestNew_UnknownStrategy(t *testing.T) {
 		Strategy: "unknown",
 		Limit:    5,
 		Window:   time.Second,
+		RedisURL: "not-a-valid-url",
 	})
 	if !errors.Is(err, core.ErrUnknownStrategy) {
-		t.Fatalf("expected ErrUnknownStrategy, got %v", err)
+		t.Fatalf("expected ErrUnknownStrategy before store init, got %v", err)
+	}
+}
+
+func TestNew_CloseIdempotent(t *testing.T) {
+	limiter, err := New(core.Config{
+		Strategy: core.FixedWindow,
+		Limit:    5,
+		Window:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := limiter.Close(); err != nil {
+		t.Fatalf("first Close failed: %v", err)
+	}
+	if err := limiter.Close(); err != nil {
+		t.Fatalf("second Close failed: %v", err)
 	}
 }
 

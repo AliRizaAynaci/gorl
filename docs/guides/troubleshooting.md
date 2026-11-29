@@ -20,9 +20,10 @@ See [Keys and resources](../concepts/keys-and-resources.md).
 
 **Symptoms:** clients rotate a forwarding header or appear under unexpected IPs.
 
-`middleware/http.KeyByIP()` trusts `X-Forwarded-For` and `X-Real-Ip` values. Make
-the edge proxy strip client-supplied forwarding headers and write canonical
-ones, or provide a custom `KeyFunc` that trusts only your network topology.
+The deprecated `middleware/http.KeyByIP()` helper trusts `X-Forwarded-For` and
+`X-Real-Ip` values unconditionally. Switch to `KeyByRemoteAddr()` for direct
+connections or `KeyByForwardedIP(trustedProxies...)` when running behind known
+reverse proxies, and configure trusted proxy settings in Gin, Echo, or Fiber.
 
 ## Limits multiply after scaling out
 

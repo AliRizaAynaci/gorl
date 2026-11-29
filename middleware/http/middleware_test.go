@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,9 +17,11 @@ import (
 type mockLimiter struct {
 	result core.Result
 	err    error
+	key    string
 }
 
-func (m *mockLimiter) Allow(_ context.Context, _ string) (core.Result, error) {
+func (m *mockLimiter) Allow(_ context.Context, key string) (core.Result, error) {
+	m.key = key
 	return m.result, m.err
 }
 
@@ -317,5 +320,140 @@ func TestRateLimit_OmitsZeroDurationHeaders(t *testing.T) {
 	}
 	if rec.Header().Get("Retry-After") != "" {
 		t.Fatalf("expected Retry-After to be omitted, got %q", rec.Header().Get("Retry-After"))
+	}
+}
+
+func TestRateLimit_DefaultKeyFuncUsesRemoteAddr(t *testing.T) {
+	limiter := &mockLimiter{result: core.Result{Allowed: true, Limit: 10, Remaining: 9}}
+
+	handler := RateLimit(limiter, Options{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest("GET", "/api", nil)
+	req.RemoteAddr = "198.51.100.10:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.99")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if limiter.key != "198.51.100.10" {
+		t.Fatalf("expected default KeyFunc to use RemoteAddr 198.51.100.10, got %q", limiter.key)
+	}
+}
+
+func TestKeyByRemoteAddr_IgnoresForwardingHeaders(t *testing.T) {
+	kf := KeyByRemoteAddr()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "[::ffff:192.0.2.25]:8080"
+	req.Header.Set("X-Forwarded-For", "203.0.113.1")
+	req.Header.Set("X-Real-Ip", "203.0.113.2")
+
+	if got := kf(req); got != "192.0.2.25" {
+		t.Fatalf("expected 192.0.2.25, got %q", got)
+	}
+}
+
+func TestKeyByForwardedIP_ValidationErrors(t *testing.T) {
+	cases := [][]string{
+		{""},
+		{"not-an-ip"},
+		{"10.0.0.0/99"},
+	}
+
+	for _, tc := range cases {
+		_, err := KeyByForwardedIP(tc...)
+		if !errors.Is(err, core.ErrConfigInvalid) {
+			t.Fatalf("expected ErrConfigInvalid for %v, got %v", tc, err)
+		}
+	}
+}
+
+func TestKeyByForwardedIP_UntrustedPeerIgnoresHeaders(t *testing.T) {
+	kf, err := KeyByForwardedIP("10.0.0.0/8", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "198.51.100.77:12345"
+	req.Header.Set("X-Forwarded-For", "203.0.113.1")
+	req.Header.Set("X-Real-Ip", "203.0.113.2")
+
+	if got := kf(req); got != "198.51.100.77" {
+		t.Fatalf("expected untrusted peer IP 198.51.100.77, got %q", got)
+	}
+}
+
+func TestKeyByForwardedIP_TrustedChainRightToLeft(t *testing.T) {
+	kf, err := KeyByForwardedIP("10.0.0.0/8", "172.16.0.5")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Client 198.51.100.42 sends spoofed "1.2.3.4" to edge proxy 172.16.0.5,
+	// which forwards through internal proxy 10.0.0.2.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.2:443"
+	req.Header.Add("X-Forwarded-For", "1.2.3.4")
+	req.Header.Add("X-Forwarded-For", "198.51.100.42, 172.16.0.5")
+
+	if got := kf(req); got != "198.51.100.42" {
+		t.Fatalf("expected rightmost untrusted client IP 198.51.100.42, got %q", got)
+	}
+}
+
+func TestKeyByForwardedIP_AllTrustedReturnsLeftmost(t *testing.T) {
+	kf, err := KeyByForwardedIP("10.0.0.0/8")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.3:8080"
+	req.Header.Set("X-Forwarded-For", "10.0.0.1, 10.0.0.2")
+
+	if got := kf(req); got != "10.0.0.1" {
+		t.Fatalf("expected leftmost trusted IP 10.0.0.1, got %q", got)
+	}
+}
+
+func TestKeyByForwardedIP_MalformedXFFFallsBackToPeer(t *testing.T) {
+	kf, err := KeyByForwardedIP("10.0.0.0/8")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.2:8080"
+	req.Header.Set("X-Forwarded-For", "198.51.100.42, invalid-ip")
+
+	if got := kf(req); got != "10.0.0.2" {
+		t.Fatalf("expected fallback to peer IP 10.0.0.2 on malformed XFF, got %q", got)
+	}
+}
+
+func TestKeyByForwardedIP_XRealIPFallback(t *testing.T) {
+	kf, err := KeyByForwardedIP("127.0.0.1", "2001:db8::/32")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "[2001:db8::1]:8080"
+	req.Header.Set("X-Real-Ip", "2001:db9::42")
+
+	if got := kf(req); got != "2001:db9::42" {
+		t.Fatalf("expected X-Real-Ip 2001:db9::42, got %q", got)
+	}
+
+	reqInvalid := httptest.NewRequest("GET", "/", nil)
+	reqInvalid.RemoteAddr = "127.0.0.1:8080"
+	reqInvalid.Header.Set("X-Real-Ip", "not-an-ip")
+
+	if got := kf(reqInvalid); got != "127.0.0.1" {
+		t.Fatalf("expected peer fallback 127.0.0.1 for invalid X-Real-Ip, got %q", got)
 	}
 }

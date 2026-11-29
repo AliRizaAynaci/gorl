@@ -52,7 +52,7 @@ share one bucket when the caller key is equal.
 
 ## Middleware defaults
 
-- `middleware/http` requires an explicit `KeyFunc`.
+- `middleware/http` defaults to `KeyByRemoteAddr()` when `KeyFunc` is omitted.
 - Gin defaults to `ClientIP()`.
 - Fiber defaults to `IP()`.
 - Echo defaults to `RealIP()`.
@@ -61,10 +61,15 @@ share one bucket when the caller key is equal.
 
 ## Proxy trust
 
-The standard HTTP `KeyByIP()` checks `X-Forwarded-For`, then `X-Real-Ip`, then
-`RemoteAddr`. It does not validate whether the immediate peer is a trusted
-proxy. Strip or overwrite forwarding headers at the network edge before relying
-on this helper for an adversarial public endpoint.
+For `middleware/http`, prefer `KeyByRemoteAddr()` on direct connections and
+`KeyByForwardedIP(trustedProxies...)` behind reverse proxies. `KeyByForwardedIP`
+only inspects `X-Forwarded-For` or `X-Real-Ip` when `RemoteAddr` belongs to a
+configured trusted proxy IP or CIDR, and scans `X-Forwarded-For` from right to
+left to select the first non-trusted client IP.
+
+The legacy `KeyByIP()` helper is deprecated because it checks `X-Forwarded-For`
+and `X-Real-Ip` without validating whether the immediate peer is a trusted
+proxy.
 
 ## Empty and high-cardinality keys
 
