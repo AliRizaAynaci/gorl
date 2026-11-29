@@ -14,8 +14,9 @@ import (
 const defaultGCInterval = 1 * time.Minute
 
 type inMemoryStore struct {
-	data sync.Map // Map of string -> *item
-	done chan struct{}
+	data      sync.Map // Map of string -> *item
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 type item struct {
@@ -139,6 +140,8 @@ func (s *inMemoryStore) Set(_ context.Context, key string, val float64, ttl time
 
 // Close stops the background garbage collector goroutine.
 func (s *inMemoryStore) Close() error {
-	close(s.done)
+	s.closeOnce.Do(func() {
+		close(s.done)
+	})
 	return nil
 }

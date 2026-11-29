@@ -176,8 +176,10 @@ func TestInMemoryStore_GC(t *testing.T) {
 
 func TestInMemoryStore_Close(t *testing.T) {
 	store := NewInMemoryStore()
-	err := store.Close()
-	if err != nil {
-		t.Fatalf("Close failed: %v", err)
+	if err := store.Close(); err != nil {
+		t.Fatalf("first Close failed: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("second Close failed: %v", err)
 	}
 }
