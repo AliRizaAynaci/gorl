@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://pkg.go.dev/github.com/AliRizaAynaci/gorl/v2"><img src="https://pkg.go.dev/badge/github.com/AliRizaAynaci/gorl/v2.svg" alt="Go Reference"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/actions/workflows/ci.yml"><img src="https://github.com/AliRizaAynaci/gorl/actions/workflows/ci.yml/badge.svg?branch=main" alt="Go CI"/></a>
-  <a href="https://goreportcard.com/report/github.com/AliRizaAynaci/gorl"><img src="https://goreportcard.com/badge/github.com/AliRizaAynaci/gorl" alt="Go Report Card"/></a>
+  <a href="https://codecov.io/gh/AliRizaAynaci/gorl"><img src="https://codecov.io/gh/AliRizaAynaci/gorl/graph/badge.svg" alt="codecov"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/releases/latest"><img src="https://img.shields.io/github/v/release/AliRizaAynaci/gorl?style=flat-square" alt="Latest Release"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/stargazers"><img src="https://img.shields.io/github/stars/AliRizaAynaci/gorl?style=flat-square&amp;logo=github" alt="GitHub stars"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/blob/main/LICENSE"><img src="https://img.shields.io/github/license/AliRizaAynaci/gorl?style=flat-square" alt="License"/></a>
