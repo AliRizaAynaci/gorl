@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://alirizaaynaci.github.io/gorl/
+    about: Guides, algorithm selection, middleware setup, and production Redis reference.
+  - name: GitHub Discussions
+    url: https://github.com/AliRizaAynaci/gorl/discussions
+    about: Ask usage questions, share benchmarks, or discuss design ideas with the community.
+  - name: Security Vulnerability
+    url: https://github.com/AliRizaAynaci/gorl/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
