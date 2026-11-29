@@ -50,13 +50,25 @@ jobs:
         run: go mod tidy -diff
 
       - name: Run tests with race detector and coverage
-        run: go test ./... -v -race -coverprofile=coverage.out
+        shell: bash
+        run: |
+          LIB_PKGS=$(go list ./... | grep -v '/examples/')
+          COVER_PKGS=$(printf '%s\n' "$LIB_PKGS" | paste -sd, -)
+          go test -v -race -covermode=atomic -coverpkg="$COVER_PKGS" -coverprofile=coverage.out $LIB_PKGS
+          go build ./examples/...
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
           path: coverage.out
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.out
+          fail_ci_if_error: false
 
       - name: Run algorithm benchmarks
         shell: bash
