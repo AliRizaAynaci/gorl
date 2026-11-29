@@ -30,6 +30,8 @@ executed in Redis as one atomic operation.
 These guarantees assume:
 
 - all application instances talk to the same Redis deployment,
+- application instances keep reasonably synchronized system clocks (for example
+  via NTP), since request timestamps are supplied by the caller process,
 - Redis provides normal script atomicity for the target keys,
 - the application uses the built-in `storage/redis` backend rather than a
   custom store.

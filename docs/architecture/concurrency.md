@@ -117,8 +117,8 @@ remains correct.
 
 This design deliberately avoids a mutex map keyed by caller input. Memory stays
 bounded at about 2 KB per generic stateful limiter and does not grow with key
-cardinality. Redis-backed limiters do not allocate these locks because their
-Lua transitions are already atomic.
+cardinality. Redis-backed limiters bypass these locks on the request path
+because their Lua transitions are already atomic.
 
 ## What remains invariant
 

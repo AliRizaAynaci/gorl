@@ -506,7 +506,7 @@ store := inmem.NewInMemoryStore()
 Scalable store leveraging Redis commands:
 
 ```go
-store := redis.NewRedisStore("redis://localhost:6379/0")
+store, err := redis.NewRedisStore("redis://localhost:6379/0")
 ```
 
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
@@ -529,111 +529,18 @@ for the current support matrix and planned direction.
 
 ## Custom Storage Backend
 
-By default, `gorl.New(cfg core.Config)` wires up:
+By default, `gorl.New(cfg core.Config)` selects:
 
-* **Redis** (if `cfg.RedisURL` is set)
+* **Redis** (when `cfg.RedisURL` is set)
 * **In-memory** (otherwise)
 
-To add any other storage backend (JetStream, DynamoDB, etc.) without forking the repo, follow these steps:
+To contribute or wire an additional storage backend (such as JetStream or DynamoDB):
 
-1. **Create** a sub-package `github.com/AliRizaAynaci/gorl/v2/storage/yourmodule` and implement the `storage.Storage` interface:
+1. **Create** a package under `storage/yourmodule` that implements [`storage.Storage`](storage/storage.go) (`Incr`, `Get`, `Set`, `Close`).
+2. **Extend** `core.Config` (and `core.ResourceConfig` if applicable) in [`core/core.go`](core/core.go) and [`core/resource.go`](core/resource.go) with the backend's connection option.
+3. **Wire** the constructor in `newStore` inside [`limiter.go`](limiter.go).
 
-   ```go
-   // github.com/AliRizaAynaci/gorl/v2/storage/yourmodule/store.go
-   package yourmodule
-
-   import (
-     "context"
-     "time"
-     "github.com/AliRizaAynaci/gorl/v2/storage"
-   )
-
-   // YourModuleStore holds your connection fields.
-   type YourModuleStore struct {
-     // e.g. client, context
-   }
-
-   // NewYourModuleStore constructs your store with any parameters.
-   func NewYourModuleStore(/* params */) *YourModuleStore {
-     return &YourModuleStore{/* initialize fields */}
-   }
-
-   func (s *YourModuleStore) Incr(ctx context.Context, key string, ttl time.Duration) (float64, error) {
-     // increment logic
-   }
-   func (s *YourModuleStore) Get(ctx context.Context, key string) (float64, error) {
-     // get logic
-   }
-   func (s *YourModuleStore) Set(ctx context.Context, key string, val float64, ttl time.Duration) error {
-     // set logic
-   }
-   func (s *YourModuleStore) Close() error {
-     // cleanup logic
-   }
-   ```
-
-2. **Extend** `core.Config` in `gorl/core/config.go`:
-
-   ```go
-   type Config struct {
-     Strategy      StrategyType
-     Limit         float64
-     Window        time.Duration
-     RedisURL      string
-     YourModuleURL string // ← new field
-     Metrics       Metrics
-   }
-   ```
-
-3. **Wire** your store in `gorl/limiter.go`:
-
-   ```go
-   func New(cfg core.Config) (core.Limiter, error) {
-     if cfg.Metrics == nil {
-       cfg.Metrics = &core.NoopMetrics{}
-     }
-
-     var store storage.Storage
-     switch {
-     case cfg.YourModuleURL != "":
-       store = yourmodule.NewYourModuleStore(cfg.YourModuleURL)
-     case cfg.RedisURL != "":
-       store = redis.NewRedisStore(cfg.RedisURL)
-     default:
-       store = inmem.NewInMemoryStore()
-     }
-
-     constructor, ok := strategyRegistry[cfg.Strategy]
-     if !ok {
-       return nil, core.ErrUnknownStrategy
-     }
-     return constructor(cfg, store), nil
-   }
-   ```
-
-4. **Use** your custom backend:
-
-   ```go
-   import (
-     "log"
-     "time"
-     "github.com/AliRizaAynaci/gorl/v2"
-     "github.com/AliRizaAynaci/gorl/v2/core"
-   )
-
-   cfg := core.Config{
-     Strategy:      core.SlidingWindow,
-     Limit:         100,
-     Window:        time.Minute,
-     YourModuleURL: "your-backend://connection-string",
-   }
-   limiter, err := gorl.New(cfg)
-   if err != nil {
-     log.Fatal(err)
-   }
-   ```
-
-> **Note:** After implementing and wiring up your custom storage backend, open a Pull Request against the `main` branch to merge these changes into the GoRL repository before using it in production.
+> **Note:** Built-in algorithms use in-process sharded locks on the generic `storage.Storage` path (`Get`/`Set`/`Incr`). For multi-instance atomic state transitions, see [Distributed Semantics](docs/architecture/distributed-semantics.md).
 
 ## Key Selection
 
