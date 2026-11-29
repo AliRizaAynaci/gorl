@@ -1,0 +1,63 @@
+name: Bug Report
+description: Report a bug or unexpected rate-limiting behavior in GoRL
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! For security vulnerabilities, please follow [SECURITY.md](https://github.com/AliRizaAynaci/gorl/blob/main/SECURITY.md) instead of opening a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened and what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal Go code snippet, configuration, or test case that reproduces the issue.
+      render: go
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Storage backend
+      options:
+        - In-memory
+        - Redis
+        - Custom Storage implementation
+        - Not applicable
+    validations:
+      required: true
+
+  - type: dropdown
+    id: algorithm
+    attributes:
+      label: Algorithm
+      options:
+        - Fixed Window
+        - Sliding Window
+        - Token Bucket
+        - Leaky Bucket
+        - Not applicable
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - GoRL version (e.g. v2.3.0):
+        - Go version (`go version`):
+        - Redis version (if applicable):
+        - Middleware adapter (net/http, Gin, Fiber, Echo, or direct):
+    validations:
+      required: true

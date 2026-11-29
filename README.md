@@ -9,18 +9,23 @@
 <p align="center">
   <a href="https://pkg.go.dev/github.com/AliRizaAynaci/gorl/v2"><img src="https://pkg.go.dev/badge/github.com/AliRizaAynaci/gorl/v2.svg" alt="Go Reference"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/actions/workflows/ci.yml"><img src="https://github.com/AliRizaAynaci/gorl/actions/workflows/ci.yml/badge.svg?branch=main" alt="Go CI"/></a>
+  <a href="https://goreportcard.com/report/github.com/AliRizaAynaci/gorl"><img src="https://goreportcard.com/badge/github.com/AliRizaAynaci/gorl" alt="Go Report Card"/></a>
+  <a href="https://github.com/AliRizaAynaci/gorl/releases/latest"><img src="https://img.shields.io/github/v/release/AliRizaAynaci/gorl?style=flat-square" alt="Latest Release"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/stargazers"><img src="https://img.shields.io/github/stars/AliRizaAynaci/gorl?style=flat-square&amp;logo=github" alt="GitHub stars"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/blob/main/LICENSE"><img src="https://img.shields.io/github/license/AliRizaAynaci/gorl?style=flat-square" alt="License"/></a>
 </p>
 
 # GoRL - High-Performance Rate Limiter Library
 
-GoRL is a high-performance, extensible rate limiter library for Go. It supports multiple algorithms, pluggable storage backends, a metrics collector abstraction, and minimal dependencies for both single-instance deployments and Redis-backed shared-state deployments.
+GoRL is a modular, production-minded rate limiter library for Go. Four algorithms, in-memory or atomic Redis Lua state, per-resource policies, Prometheus metrics, and middleware for `net/http`, Gin, Fiber, and Echo behind one small API.
+
+> **At a glance:** Lock-sharded in-memory execution down to **~67 ns/op** (parallel Fixed Window), single round-trip **atomic Redis Lua** scripts for all 4 algorithms, and built-in `FailOpen` / `FailClose` behavior.
 
 ---
 
 ## Table of Contents
 
+* [Why GoRL?](#why-gorl)
 * [Features](#features)
 * [Installation](#installation)
 * [Quick Start](#quick-start)
@@ -30,9 +35,20 @@ GoRL is a high-performance, extensible rate limiter library for Go. It supports 
 * [Observability](#observability)
 * [Benchmarks](#benchmarks)
 * [Storage Backends](#storage-backends)
-* [Extending GoRL](#extending-gorl)
+* [Custom Storage Backend](#custom-storage-backend)
 * [Contributing](#contributing)
 * [License](#license)
+
+## Why GoRL?
+
+| Capability | `golang.org/x/time/rate` | `ulule/limiter` | `go-chi/httprate` | **GoRL** |
+| --- | --- | --- | --- | --- |
+| Algorithms | Token Bucket | Fixed Window | Sliding Window | **Fixed, Sliding, Token, Leaky** |
+| Distributed Redis | No (in-memory only) | Yes | Optional plugin | **Yes (atomic Lua for all 4)** |
+| Per-resource policies | Manual | Manual | Per-route | **Built-in (`ResourceLimiter` + YAML/JSON)** |
+| Fail-open / Fail-close | N/A | Manual error handler | Configurable | **Built-in (`FailOpen`)** |
+| HTTP middleware | No | `net/http`, Gin, FastHTTP | `net/http` | **`net/http`, Gin, Fiber, Echo** |
+| Metrics abstraction | No | No | Custom hooks | **Built-in `MetricsCollector` + Prometheus** |
 
 ## Features
 
@@ -40,10 +56,10 @@ GoRL is a high-performance, extensible rate limiter library for Go. It supports 
 * **Storage**: In-memory, Redis, or any custom store (via `Storage` interface)
 * **Atomic Redis Execution**: Built-in Redis-backed limiters use Lua-scripted state transitions
 * **Fail-Open / Fail-Close**: Configurable policy on backend errors
-* **Key Extraction**: Built-in strategies (IP, API key) or custom
+* **Key Extraction**: Built-in strategies (remote IP, trusted-proxy forwarded IP, header, path) or custom
 * **Resource-Scoped Policies**: Optional per-resource overrides while keeping a shared store and strategy
 * **Metrics Collector**: Optional abstraction for counters and histograms, zero-cost when unused
-* **Minimal Dependencies**: Zero external requirements for in-memory mode
+* **Zero Runtime Infrastructure for In-Memory Mode**: No Redis server required; unused framework adapters are not compiled into your binary
 * **Middleware Support**: Built-in middleware for `net/http`, Fiber, Gin, and Echo
 
 ## Installation
@@ -510,6 +526,12 @@ Scalable store leveraging Redis commands:
 ```go
 store, err := redis.NewRedisStore("redis://localhost:6379/0")
 ```
+
+For production latency budgets, `RedisURL` accepts standard `go-redis` query
+parameters such as `dial_timeout`, `read_timeout`, `write_timeout`, and
+`pool_size` (for example,
+`redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&pool_size=32`).
+See [Redis in Production](docs/guides/redis-production.md) for deployment guidance.
 
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
