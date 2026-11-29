@@ -1,0 +1,148 @@
+package redis
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestNewRedisStore_InvalidURL(t *testing.T) {
+	if _, err := NewRedisStore("://bad-url"); err == nil {
+		t.Fatal("expected error for invalid redis URL")
+	}
+}
+
+func TestNewRedisStore_Unreachable(t *testing.T) {
+	// Port 1 is reserved and fails immediately with connection refused.
+	if _, err := NewRedisStore("redis://127.0.0.1:1/0?dial_timeout=100ms"); err == nil {
+		t.Fatal("expected error for unreachable redis server")
+	}
+}
+
+func TestTTLMilliseconds(t *testing.T) {
+	tests := []struct {
+		name string
+		ttl  time.Duration
+		want int64
+	}{
+		{name: "negative", ttl: -5 * time.Second, want: 1},
+		{name: "zero", ttl: 0, want: 1},
+		{name: "sub-millisecond", ttl: 500 * time.Microsecond, want: 1},
+		{name: "one millisecond", ttl: time.Millisecond, want: 1},
+		{name: "five seconds", ttl: 5 * time.Second, want: 5000},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ttlMilliseconds(tc.ttl); got != tc.want {
+				t.Fatalf("ttlMilliseconds(%v) = %d, want %d", tc.ttl, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAsInt64(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      interface{}
+		want    int64
+		wantErr bool
+	}{
+		{name: "nil", in: nil, want: 0},
+		{name: "int64", in: int64(42), want: 42},
+		{name: "float64", in: float64(7.9), want: 7},
+		{name: "string int", in: "123", want: 123},
+		{name: "string float", in: "12.75", want: 12},
+		{name: "bytes int", in: []byte("99"), want: 99},
+		{name: "bytes float", in: []byte("3.5"), want: 3},
+		{name: "invalid string", in: "abc", wantErr: true},
+		{name: "invalid float string", in: "1.2.3", wantErr: true},
+		{name: "unsupported type", in: true, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := asInt64(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %#v, got %d", tc.in, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %#v: %v", tc.in, err)
+			}
+			if got != tc.want {
+				t.Fatalf("asInt64(%#v) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunScript_UnknownScript(t *testing.T) {
+	s := &RedisStore{}
+	if _, err := s.EvalScript(context.Background(), "does_not_exist", []string{"k"}); err == nil {
+		t.Fatal("expected error for unknown script")
+	}
+}
+
+func TestRedisStore_Integration(t *testing.T) {
+	redisURL := os.Getenv("GORL_REDIS_URL")
+	if redisURL == "" {
+		t.Skip("GORL_REDIS_URL not set; skipping Redis store integration test")
+	}
+
+	raw, err := NewRedisStore(redisURL)
+	if err != nil {
+		t.Fatalf("NewRedisStore failed: %v", err)
+	}
+	store := raw.(*RedisStore)
+	defer store.Close()
+
+	if store.Client() == nil {
+		t.Fatal("expected non-nil go-redis client")
+	}
+
+	ctx := context.Background()
+	prefix := fmt.Sprintf("gorl:test:store:%d", time.Now().UnixNano())
+
+	// Missing key returns 0 without error.
+	got, err := store.Get(ctx, prefix+":missing")
+	if err != nil || got != 0 {
+		t.Fatalf("Get missing = (%v, %v), want (0, nil)", got, err)
+	}
+
+	// Set & Get round-trip.
+	if err := store.Set(ctx, prefix+":val", 42.5, 5*time.Second); err != nil {
+		t.Fatalf("Set failed: %v", err)
+	}
+	got, err = store.Get(ctx, prefix+":val")
+	if err != nil || got != 42.5 {
+		t.Fatalf("Get set value = (%v, %v), want (42.5, nil)", got, err)
+	}
+
+	// Non-numeric value returns parse error.
+	if err := store.Client().Set(ctx, prefix+":nan", "not-a-number", 5*time.Second).Err(); err != nil {
+		t.Fatalf("client Set failed: %v", err)
+	}
+	if _, err := store.Get(ctx, prefix+":nan"); err == nil {
+		t.Fatal("expected parse error for non-numeric stored value")
+	}
+
+	// Incr increments atomically.
+	n1, err := store.Incr(ctx, prefix+":cnt", 5*time.Second)
+	if err != nil || n1 != 1 {
+		t.Fatalf("first Incr = (%v, %v), want (1, nil)", n1, err)
+	}
+	n2, err := store.Incr(ctx, prefix+":cnt", 5*time.Second)
+	if err != nil || n2 != 2 {
+		t.Fatalf("second Incr = (%v, %v), want (2, nil)", n2, err)
+	}
+
+	// EvalScript returning scalar (incr_with_ttl) triggers non-slice error path.
+	if _, err := store.EvalScript(ctx, scriptIncrWithTTL, []string{prefix + ":cnt"}, 5000); err == nil {
+		t.Fatal("expected error when EvalScript receives non-array Lua result")
+	}
+}

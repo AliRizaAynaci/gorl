@@ -165,3 +165,125 @@ func TestRateLimitByResource_UsesRequestPath(t *testing.T) {
 		t.Fatal("expected key to be populated")
 	}
 }
+
+func TestRateLimit_ErrorsAndCustomHandlers(t *testing.T) {
+	t.Run("default error handler returns 500", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockLimiter{err: fiber.ErrInternalServerError}
+		app.Use(RateLimit(limiter))
+		app.Get("/", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("custom error handler", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockLimiter{err: fiber.ErrInternalServerError}
+		app.Use(RateLimit(limiter, Config{
+			ErrorHandler: func(c *fiber.Ctx, err error) error {
+				return c.SendStatus(http.StatusServiceUnavailable)
+			},
+		}))
+		app.Get("/", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("custom denied handler", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockLimiter{result: core.Result{Allowed: false, Limit: 5}}
+		app.Use(RateLimit(limiter, Config{
+			DeniedHandler: func(c *fiber.Ctx) error {
+				return c.Status(http.StatusTooManyRequests).SendString("custom deny")
+			},
+		}))
+		app.Get("/", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d", resp.StatusCode)
+		}
+	})
+}
+
+func TestRateLimitByResource_DeniedAndErrorPaths(t *testing.T) {
+	t.Run("default denied", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockResourceLimiter{result: core.Result{Allowed: false, Limit: 5, RetryAfter: 10 * time.Second}}
+		app.Use(RateLimitByResource(limiter))
+		app.Get("/r", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/r", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("custom denied handler", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockResourceLimiter{result: core.Result{Allowed: false, Limit: 5}}
+		app.Use(RateLimitByResource(limiter, Config{
+			DeniedHandler: func(c *fiber.Ctx) error {
+				return c.SendStatus(http.StatusTooManyRequests)
+			},
+		}))
+		app.Get("/r", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/r", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("default and custom error handler", func(t *testing.T) {
+		app := fiber.New()
+		limiter := &mockResourceLimiter{err: fiber.ErrInternalServerError}
+		app.Use(RateLimitByResource(limiter))
+		app.Get("/r", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/r", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d", resp.StatusCode)
+		}
+
+		app2 := fiber.New()
+		app2.Use(RateLimitByResource(limiter, Config{
+			ErrorHandler: func(c *fiber.Ctx, err error) error {
+				return c.SendStatus(http.StatusServiceUnavailable)
+			},
+		}))
+		app2.Get("/r", func(c *fiber.Ctx) error { return c.SendStatus(http.StatusOK) })
+
+		resp2, err := app2.Test(httptest.NewRequest(http.MethodGet, "/r", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp2.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503, got %d", resp2.StatusCode)
+		}
+	})
+}
