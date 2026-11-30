@@ -12,6 +12,7 @@
   <a href="https://codecov.io/gh/AliRizaAynaci/gorl"><img src="https://codecov.io/gh/AliRizaAynaci/gorl/graph/badge.svg" alt="codecov"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/releases/latest"><img src="https://img.shields.io/github/v/release/AliRizaAynaci/gorl?style=flat-square" alt="Latest Release"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/stargazers"><img src="https://img.shields.io/github/stars/AliRizaAynaci/gorl?style=flat-square&amp;logo=github" alt="GitHub stars"/></a>
+  <a href="https://github.com/avelino/awesome-go#middlewares"><img src="https://awesome.re/mentioned-badge-flat.svg" alt="Mentioned in Awesome Go"/></a>
   <a href="https://github.com/AliRizaAynaci/gorl/blob/main/LICENSE"><img src="https://img.shields.io/github/license/AliRizaAynaci/gorl?style=flat-square" alt="License"/></a>
 </p>
 
