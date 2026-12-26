@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -144,5 +145,92 @@ func TestRedisStore_Integration(t *testing.T) {
 	// EvalScript returning scalar (incr_with_ttl) triggers non-slice error path.
 	if _, err := store.EvalScript(ctx, scriptIncrWithTTL, []string{prefix + ":cnt"}, 5000); err == nil {
 		t.Fatal("expected error when EvalScript receives non-array Lua result")
+	}
+}
+
+func newTestStore(t *testing.T) *RedisStore {
+	t.Helper()
+	url := os.Getenv("GORL_REDIS_URL")
+	if url == "" {
+		url = "redis://127.0.0.1:6379/0"
+	}
+	store, err := NewRedisStore(url)
+	if err != nil {
+		t.Skipf("skipping redis tests: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store.(*RedisStore)
+}
+
+// testKey returns a key unique to this run and deletes it afterwards.
+func testKey(t *testing.T, s *RedisStore) string {
+	t.Helper()
+	key := fmt.Sprintf("gorl:test:%s:%d", t.Name(), time.Now().UnixNano())
+	t.Cleanup(func() { s.Client().Del(context.Background(), key) })
+	return key
+}
+
+func TestRedisStore_IncrCountsAndSetsTTL(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+	key := testKey(t, s)
+
+	for want := 1.0; want <= 3; want++ {
+		if got, err := s.Incr(ctx, key, time.Minute); err != nil || got != want {
+			t.Fatalf("got (%v, %v), want (%v, nil)", got, err, want)
+		}
+	}
+	if ttl := s.Client().PTTL(ctx, key).Val(); ttl <= 0 || ttl > time.Minute {
+		t.Fatalf("ttl = %v, want within (0, 1m]", ttl)
+	}
+}
+
+func TestRedisStore_IncrRejectsWrongKeyType(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+	key := testKey(t, s)
+	if err := s.Client().LPush(ctx, key, "x").Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Incr(ctx, key, time.Minute); err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Fatalf("err = %v, want WRONGTYPE", err)
+	}
+}
+
+func TestRedisStore_EvalScript(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+
+	if _, err := s.EvalScript(ctx, "nope", nil); err == nil || !strings.Contains(err.Error(), "unknown redis script") {
+		t.Errorf("unknown script: err = %v", err)
+	}
+
+	tokens, refill := testKey(t, s)+":tokens", testKey(t, s)+":refill"
+	t.Cleanup(func() { s.Client().Del(context.Background(), tokens, refill) })
+	got, err := s.EvalScript(ctx, scriptTokenBucket, []string{tokens, refill},
+		5, time.Now().UnixMicro(), time.Second.Microseconds(), 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0] != 1 || got[1] != 4 {
+		t.Fatalf("token bucket result = %v, want allowed with 4 remaining", got)
+	}
+}
+
+func TestRedisStore_ClosedClientReturnsErrors(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Get(ctx, "k"); err == nil {
+		t.Error("Get: expected error")
+	}
+	if err := s.Set(ctx, "k", 1, time.Second); err == nil {
+		t.Error("Set: expected error")
+	}
+	if _, err := s.Incr(ctx, "k", time.Second); err == nil {
+		t.Error("Incr: expected error")
+	}
+	if _, err := s.EvalScript(ctx, scriptTokenBucket, []string{"a", "b"}); err == nil {
+		t.Error("EvalScript: expected error")
 	}
 }

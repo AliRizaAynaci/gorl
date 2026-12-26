@@ -2,6 +2,7 @@ package algorithms
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -536,4 +537,62 @@ func BenchmarkSlidingWindow_ParallelSingleKey(b *testing.B) {
 
 func BenchmarkSlidingWindow_ParallelMultiKey(b *testing.B) {
 	benchmarkLimiterParallel(b, NewSlidingWindowLimiter, true)
+}
+
+// TestSlidingWindow_GetFailures covers a store that starts failing part-way
+// through a decision, for both a fresh key and a window rollover.
+func TestSlidingWindow_GetFailures(t *testing.T) {
+	const window = time.Hour
+	expired := float64(time.Now().Add(-90 * time.Minute).UnixNano())
+	cases := []struct {
+		name      string
+		data      map[string]float64
+		failAfter int
+	}{
+		{"previous count", map[string]float64{}, 1},
+		{"current count", map[string]float64{}, 2},
+		{"current count during rollover", map[string]float64{"gorl:sw:{k}:ts": expired}, 1},
+	}
+	for _, tc := range cases {
+		for _, failOpen := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/failOpen=%v", tc.name, failOpen), func(t *testing.T) {
+				data := make(map[string]float64)
+				for k, v := range tc.data {
+					data[k] = v
+				}
+				limiter := NewSlidingWindowLimiter(core.Config{
+					Limit: 5, Window: window, FailOpen: failOpen, Metrics: &core.NoopMetrics{},
+				}, &getFailAfterNStore{data: data, failAfter: tc.failAfter})
+
+				res, err := limiter.Allow(context.Background(), "k")
+				if res.Allowed != failOpen || (err == nil) != failOpen {
+					t.Fatalf("got (allowed=%v, err=%v) with failOpen=%v", res.Allowed, err, failOpen)
+				}
+			})
+		}
+	}
+}
+
+// TestSlidingWindow_UsageAboveLimit covers persisted state that exceeds the
+// limit, as happens when a deployment lowers it.
+func TestSlidingWindow_UsageAboveLimit(t *testing.T) {
+	const window = time.Hour
+	limiter := NewSlidingWindowLimiter(core.Config{
+		Limit: 5, Window: window, Metrics: &core.NoopMetrics{},
+	}, &getFailAfterNStore{failAfter: 100, data: map[string]float64{
+		"gorl:sw:{k}:ts":   float64(time.Now().UnixNano()),
+		"gorl:sw:{k}:prev": 10,
+	}})
+
+	res, err := limiter.Allow(context.Background(), "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Allowed || res.Remaining != 0 {
+		t.Fatalf("got allowed=%v remaining=%d, want denied with 0", res.Allowed, res.Remaining)
+	}
+	// Usage falls to the limit once half of the previous window has expired.
+	if diff := (res.RetryAfter - window/2).Abs(); diff > time.Minute {
+		t.Fatalf("RetryAfter = %v, want about %v", res.RetryAfter, window/2)
+	}
 }

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,4 +165,33 @@ func writeTempConfig(t *testing.T, name, content string) string {
 		t.Fatalf("write temp config: %v", err)
 	}
 	return path
+}
+
+func TestLoadResourceConfig_Errors(t *testing.T) {
+	cases := []struct {
+		name, file, content, want string
+	}{
+		{"malformed json", "c.json", `{"strategy":`, "parse json config"},
+		{"malformed json envelope", "c.json", `{"gorl": []}`, "parse json config envelope"},
+		{"malformed yaml", "c.yaml", "strategy: [", "parse yaml config"},
+		{"malformed yaml envelope", "c.yml", "gorl: 5\n", "parse yaml config envelope"},
+		{"bad resource window", "c.yaml",
+			"strategy: fixed_window\ndefault: {limit: 1, window: 1s}\nresources:\n  login: {limit: 1, window: soon}\n",
+			`resource "login" window`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadResourceConfig(writeTempConfig(t, tc.file, tc.content))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadResourceConfig_MissingFile(t *testing.T) {
+	_, err := LoadResourceConfig(filepath.Join(t.TempDir(), "absent.json"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want os.ErrNotExist", err)
+	}
 }

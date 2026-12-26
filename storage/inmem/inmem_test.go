@@ -183,3 +183,31 @@ func TestInMemoryStore_Close(t *testing.T) {
 		t.Fatalf("second Close failed: %v", err)
 	}
 }
+
+func TestInMemoryStore_GCRunsOnInterval(t *testing.T) {
+	s := &inMemoryStore{done: make(chan struct{})}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.Set(ctx, "expired", 1, time.Nanosecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set(ctx, "live", 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	go s.gc(time.Millisecond)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := s.data.Load("expired"); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("expired entry was not collected")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got, _ := s.Get(ctx, "live"); got != 2 {
+		t.Fatalf("live entry = %v, want 2", got)
+	}
+}
