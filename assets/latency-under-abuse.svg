@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="306" viewBox="0 0 760 306" role="img" aria-labelledby="t d">
+<title id="t">Normal client latency while 64 abusive clients send requests</title>
+<desc id="d">p50: 1,295 µs without remembered denials, 156 µs with; p95: 2,289 µs without remembered denials, 212 µs with; p99: 2,932 µs without remembered denials, 757 µs with.</desc>
+<!-- Same figures as the README table "Latency Percentiles". Bar width in px = µs / 5. -->
+<style>
+  text { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #666666 }
+  .strong { fill: #191919 }
+  .title { font-size: 16px; font-weight: 600 }
+  .bg { fill: #ffffff } .grid { stroke: #e4e4e4 }
+  .off { fill: #257de0 } .on { fill: #f47230 }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #9c9c9c } .strong { fill: #efefef }
+    .bg { fill: #191919 } .grid { stroke: #333333 }
+    .off { fill: #338ced } .on { fill: #e76624 }
+  }
+</style>
+<rect class="bg" width="760" height="306" rx="6"/>
+<text class="strong title" x="16" y="28">How long a normal client waits while 64 abusive clients send requests</text>
+<text x="16" y="48">Sliding Window on Redis, time per request in µs, lower is better</text>
+<rect class="off" x="16" y="63" width="12" height="12" rx="2"/><text class="strong" x="34" y="74">Without remembered denials</text>
+<rect class="on" x="226" y="63" width="12" height="12" rx="2"/><text class="strong" x="244" y="74">With remembered denials (LocalDenyCache)</text>
+<path class="grid" d="M56 90V272"/><text x="56" y="292" text-anchor="middle">0</text>
+<path class="grid" d="M256 90V272"/><text x="256" y="292" text-anchor="middle">1,000</text>
+<path class="grid" d="M456 90V272"/><text x="456" y="292" text-anchor="middle">2,000</text>
+<path class="grid" d="M656 90V272"/><text x="656" y="292" text-anchor="middle">3,000</text>
+<text class="strong" x="16" y="124">p50</text>
+<path class="off" d="M56 98h255.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="323" y="113">1,295</text>
+<path class="on" d="M56 120h27.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="95" y="135">156</text>
+<text class="strong" x="16" y="184">p95</text>
+<path class="off" d="M56 158h453.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="522" y="173">2,289</text>
+<path class="on" d="M56 180h38.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="106" y="195">212</text>
+<text class="strong" x="16" y="244">p99</text>
+<path class="off" d="M56 218h582.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="650" y="233">2,932</text>
+<path class="on" d="M56 240h147.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H56z"/><text class="strong" x="215" y="255">757</text>
+</svg>

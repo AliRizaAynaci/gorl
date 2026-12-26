@@ -54,9 +54,10 @@ GoRL is a modular, production-minded rate limiter library for Go. Four algorithm
 ## Features
 
 * **Algorithms**: Fixed Window, Sliding Window, Token Bucket, Leaky Bucket
-* **Storage**: In-memory, Redis, or any custom store (via `Storage` interface)
+* **Storage**: In-memory, Redis, Redis Cluster (with your own client), or any custom store (via `Storage` interface)
 * **Atomic Redis Execution**: Built-in Redis-backed limiters use Lua-scripted state transitions
 * **Fail-Open / Fail-Close / Local Fallback**: Configurable policy on backend errors
+* **Remembered Denials**: Optional `LocalDenyCache` answers repeated requests from an already denied key without asking Redis
 * **Key Extraction**: Built-in strategies (remote IP, trusted-proxy forwarded IP, header, path) or custom
 * **Resource-Scoped Policies**: Optional per-resource overrides while keeping a shared store and strategy
 * **Metrics Collector**: Optional abstraction for counters and histograms, zero-cost when unused
@@ -491,6 +492,10 @@ Sliding Window, in µs, off → on:
 | 9 denied per allowed | 160 → 0.29 | 192 → 160 | 526 → 178 | yes (p < 0.001) |
 | Normal client, 16 abusive clients | 418 → 158 | 1265 → 198 | 1582 → 648 | yes (p < 0.001) |
 | Normal client, 64 abusive clients | 1295 → 156 | 2289 → 212 | 2932 → 757 | yes (p < 0.001) |
+
+![Normal client latency with 64 abusive clients, without and with remembered denials. p50: 1295 and 156 µs, p95: 2289 and 212 µs, p99: 2932 and 757 µs.](assets/latency-under-abuse.svg)
+
+The chart shows the last row. Without abusive traffic, allowed requests do not get faster.
 
 The last two rows measure only the normal client. Each abusive client is over its limit and
 sends at most one request per millisecond. The other algorithms show the same pattern. The
