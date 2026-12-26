@@ -470,14 +470,59 @@ Time per operation (µs/op):
 | Token Bucket | 118.2 ± 4% | 119.9 ± 4% | 119.6 ± 2% | 49.2 ± 8% | 48.2 ± 5% |
 | Leaky Bucket | 118.0 ± 7% | 121.0 ± 4% | 118.8 ± 3% | 47.0 ± 3% | 48.4 ± 3% |
 
-Allocations per operation: Fixed Window 16–17 allocs (456–476 B), Sliding Window
-31–32 allocs (~1.03–1.08 KiB), Token Bucket 26–27 allocs (880–916 B), Leaky
-Bucket 27 allocs (888–924 B).
+Allocations per operation: Fixed Window 16 allocs (462–501 B), Sliding Window
+26–27 allocs (~1.01–1.09 KiB), Token Bucket 23–24 allocs (896–957 B), Leaky
+Bucket 24 allocs (904–965 B).
 
 Redis numbers are dominated by network round-trip time, not by GoRL. That is why
 the parallel columns are roughly twice as fast: concurrent goroutines overlap
 their round trips. Compare Redis figures only against each other on the same host
 and network path, never against the in-memory table.
+
+### Latency Percentiles
+
+`BenchmarkLatency_Redis` times every call and compares `LocalDenyCache` off and on.
+Sliding Window, in µs, off → on:
+
+| Traffic | p50 | p95 | p99 | Significant? |
+| --- | ---: | ---: | ---: | --- |
+| Allowed only | 160 → 162 | 199 → 209 | 512 → 647 | no (p = 0.53, 0.19, 0.35) |
+| Denied only | 159 → 0.17 | 187 → 0.21 | 365 → 0.25 | yes (p < 0.001) |
+| 9 denied per allowed | 160 → 0.29 | 192 → 160 | 526 → 178 | yes (p < 0.001) |
+| Normal client, 16 abusive clients | 418 → 158 | 1265 → 198 | 1582 → 648 | yes (p < 0.001) |
+| Normal client, 64 abusive clients | 1295 → 156 | 2289 → 212 | 2932 → 757 | yes (p < 0.001) |
+
+The last two rows measure only the normal client. Each abusive client is over its limit and
+sends at most one request per millisecond. The other algorithms show the same pattern. The
+cache costs allowed requests one extra allocation (112 B) and no measurable time.
+
+`BenchmarkLatency_InMemory`, in ns, allowed requests. The clock on this machine ticks about
+every 42 ns and reading it is part of each figure:
+
+| Algorithm | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Fixed Window | 209 | 292 | 334 |
+| Sliding Window | 417 | 500 | 625 |
+| Token Bucket | 459 | 583 | 708 |
+| Leaky Bucket | 459 | 583 | 708 |
+
+Figures are medians of 10 runs on an Apple M4 laptop with Go 1.26.0 and Redis 7.4.12 in
+Docker. p-values are `benchstat`'s Mann-Whitney U test with one run, not one request, as the
+sample. With 80 latency comparisons in the full table about four fall below 0.05 by chance,
+so treat only p < 0.0006 (0.05 / 80) as a difference. Alternate the order of the two sides so
+that machine drift does not favor one:
+
+```bash
+export GORL_REDIS_URL=redis://127.0.0.1:6379/0
+for i in $(seq 10); do
+  if ((i % 2)); then order="off on"; else order="on off"; fi
+  for cache in $order; do
+    go test . -run='^$' -bench="Latency_Redis/algo/traffic/cache=$cache\$" -benchtime=0.3s
+  done
+done | tee latency.txt
+
+benchstat -col /cache latency.txt
+```
 
 These are comparative figures from one machine, not latency guarantees. See
 [Benchmarking methodology](https://gorl.aynacialiriza.com/docs/contributing/benchmarking) for the control
@@ -596,8 +641,7 @@ still be reachable when a limiter is created from `RedisURL`.
 has passed and answers repeated requests for that key from there. The limit stays exact,
 because Redis would have denied those requests too. Allowed requests always go to Redis, so
 this helps with abusive or misbehaving clients, not with traffic that stays under its limit.
-In `BenchmarkRedisDenied` (Apple M4, local Redis in Docker) a denied request went from about
-175 µs to 0.14 µs.
+See [Latency Percentiles](#latency-percentiles) for measurements.
 
 If you unblock a client by deleting its key in Redis, instances that already denied it keep
 doing so until `RetryAfter` has passed.
