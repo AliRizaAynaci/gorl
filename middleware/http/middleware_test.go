@@ -457,3 +457,91 @@ func TestKeyByForwardedIP_XRealIPFallback(t *testing.T) {
 		t.Fatalf("expected peer fallback 127.0.0.1 for invalid X-Real-Ip, got %q", got)
 	}
 }
+
+// TestMiddleware_ErrorAndDeniedPaths checks that every constructor stops the
+// chain and answers with the default or the custom handler.
+func TestMiddleware_ErrorAndDeniedPaths(t *testing.T) {
+	denied := core.Result{Limit: 10, Reset: 30 * time.Second, RetryAfter: 15 * time.Second}
+	defaults := Options{KeyFunc: KeyByIP()}
+	custom := Options{
+		KeyFunc: KeyByIP(),
+		OnError: func(w http.ResponseWriter, _ *http.Request, err error) {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		},
+		OnDenied: func(w http.ResponseWriter, _ *http.Request, _ core.Result) {
+			http.Error(w, "slow down", http.StatusServiceUnavailable)
+		},
+	}
+	next := func(http.ResponseWriter, *http.Request) { t.Error("should not reach handler") }
+	variants := map[string]func(core.Result, error, Options) http.Handler{
+		"RateLimitFunc": func(res core.Result, err error, opts Options) http.Handler {
+			return RateLimitFunc(&mockLimiter{result: res, err: err}, opts, next)
+		},
+		"RateLimitFuncByResource": func(res core.Result, err error, opts Options) http.Handler {
+			return RateLimitFuncByResource(&mockResourceLimiter{result: res, err: err}, opts, next)
+		},
+		"NewResourceMiddleware": func(res core.Result, err error, opts Options) http.Handler {
+			return NewResourceMiddleware(&mockResourceLimiter{result: res, err: err}, opts)(http.HandlerFunc(next))
+		},
+	}
+	cases := []struct {
+		name       string
+		err        error
+		opts       Options
+		wantStatus int
+		wantBody   string
+		wantRetry  string
+	}{
+		{"default error", core.ErrBackendUnavailable, defaults, http.StatusInternalServerError, "{\"error\":\"internal server error\"}\n", ""},
+		{"custom error", core.ErrBackendUnavailable, custom, http.StatusBadGateway, core.ErrBackendUnavailable.Error() + "\n", ""},
+		{"default denied", nil, defaults, http.StatusTooManyRequests, `{"error":"rate limit exceeded","retry_after":"15s"}`, "15"},
+		{"custom denied", nil, custom, http.StatusServiceUnavailable, "slow down\n", "15"},
+	}
+
+	for variant, build := range variants {
+		for _, tc := range cases {
+			t.Run(variant+"/"+tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				build(denied, tc.err, tc.opts).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+				if rec.Code != tc.wantStatus {
+					t.Errorf("status = %d, want %d", rec.Code, tc.wantStatus)
+				}
+				if got := rec.Body.String(); got != tc.wantBody {
+					t.Errorf("body = %q, want %q", got, tc.wantBody)
+				}
+				if got := rec.Header().Get("Retry-After"); got != tc.wantRetry {
+					t.Errorf("Retry-After = %q, want %q", got, tc.wantRetry)
+				}
+			})
+		}
+	}
+}
+
+func TestKeyByIP_SingleForwardedAddressAndPortlessRemoteAddr(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "unix-socket"
+	if got := KeyByIP()(req); got != "unix-socket" {
+		t.Errorf("portless RemoteAddr: key = %q, want unix-socket", got)
+	}
+
+	req.Header.Set("X-Forwarded-For", " 203.0.113.7 ")
+	if got := KeyByIP()(req); got != "203.0.113.7" {
+		t.Errorf("single X-Forwarded-For: key = %q, want 203.0.113.7", got)
+	}
+}
+
+func TestWithContext_ExposesValueToInnerKeyFunc(t *testing.T) {
+	keyFunc := WithContext("tenant", "acme", func(r *http.Request) string {
+		tenant, _ := r.Context().Value("tenant").(string)
+		return tenant + ":" + r.URL.Path
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	if got := keyFunc(req); got != "acme:/orders" {
+		t.Fatalf("key = %q, want acme:/orders", got)
+	}
+	if req.Context().Value("tenant") != nil {
+		t.Fatal("original request context must stay unchanged")
+	}
+}

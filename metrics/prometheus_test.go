@@ -66,3 +66,19 @@ func TestRegisterPrometheusCollectors(t *testing.T) {
 		t.Fatalf("expected 3 metric families, got %d", len(mfs))
 	}
 }
+
+func TestRegisterPrometheusCollectors_DefaultRegistry(t *testing.T) {
+	pm := NewPrometheusCollector("gorl_test_default", "sub")
+	RegisterPrometheusCollectors(pm)
+	t.Cleanup(func() {
+		prometheus.Unregister(pm.allow)
+		prometheus.Unregister(pm.deny)
+		prometheus.Unregister(pm.latency)
+	})
+
+	for _, c := range []prometheus.Collector{pm.allow, pm.deny, pm.latency} {
+		if err := prometheus.Register(c); err == nil {
+			t.Error("collector was not registered with the default registry")
+		}
+	}
+}

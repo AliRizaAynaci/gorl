@@ -1,11 +1,13 @@
 package algorithms
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/AliRizaAynaci/gorl/v2/core"
+	"github.com/AliRizaAynaci/gorl/v2/storage"
 )
 
 // TestFailOpenHandler_NoError verifies that the failOpenHandler helper returns 'false' for done
@@ -50,5 +52,74 @@ func TestFailOpenHandler_ErrorFailClosed(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("fail-closed should return error")
+	}
+}
+
+func TestDurationHelpers_ClampAndRoundUp(t *testing.T) {
+	if got := clampDuration(-time.Second); got != 0 {
+		t.Errorf("clampDuration(-1s) = %v, want 0", got)
+	}
+	cases := []struct {
+		in         time.Duration
+		wantMillis int64
+		wantMicros int64
+	}{
+		{-time.Second, 0, 0},
+		{0, 0, 0},
+		{time.Nanosecond, 1, 1}, // positive durations must not collapse to "no TTL"
+		{1500 * time.Millisecond, 1500, 1_500_000},
+	}
+	for _, tc := range cases {
+		if got := durationToMilliseconds(tc.in); got != tc.wantMillis {
+			t.Errorf("durationToMilliseconds(%v) = %d, want %d", tc.in, got, tc.wantMillis)
+		}
+		if got := durationToMicros(tc.in); got != tc.wantMicros {
+			t.Errorf("durationToMicros(%v) = %d, want %d", tc.in, got, tc.wantMicros)
+		}
+	}
+}
+
+// fakeScriptStore takes the Redis path without a server.
+type fakeScriptStore struct {
+	failingStore
+	values []int64
+	err    error
+}
+
+func (s *fakeScriptStore) EvalScript(context.Context, string, []string, ...int64) ([]int64, error) {
+	return s.values, s.err
+}
+
+func TestRedisPath_ScriptFailures(t *testing.T) {
+	constructors := map[string]func(core.Config, storage.Storage) core.Limiter{
+		"SlidingWindow": NewSlidingWindowLimiter,
+		"TokenBucket":   NewTokenBucketLimiter,
+		"LeakyBucket":   NewLeakyBucketLimiter,
+	}
+	stores := map[string]*fakeScriptStore{
+		"script error":     {err: fmt.Errorf("redis down")},
+		"malformed result": {values: []int64{1, 2}},
+	}
+	for algo, construct := range constructors {
+		for failure, store := range stores {
+			for _, failOpen := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/failOpen=%v", algo, failure, failOpen), func(t *testing.T) {
+					m := &mockMetrics{}
+					limiter := construct(core.Config{Limit: 5, Window: time.Second, FailOpen: failOpen, Metrics: m}, store)
+
+					res, err := limiter.Allow(context.Background(), "k")
+
+					if res.Allowed != failOpen || (err == nil) != failOpen {
+						t.Fatalf("got (allowed=%v, err=%v) with failOpen=%v", res.Allowed, err, failOpen)
+					}
+					if res.Limit != 5 {
+						t.Errorf("limit = %d, want 5", res.Limit)
+					}
+					if failOpen && m.allows != 1 {
+						t.Errorf("allow metric = %d, want 1", m.allows)
+					}
+				})
+			}
+		}
 	}
 }

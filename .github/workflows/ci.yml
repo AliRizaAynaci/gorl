@@ -52,10 +52,19 @@ jobs:
       - name: Run tests with race detector and coverage
         shell: bash
         run: |
+          # -count=1: cached results carry coverage recorded against older source lines.
           LIB_PKGS=$(go list ./... | grep -v '/examples/')
           COVER_PKGS=$(printf '%s\n' "$LIB_PKGS" | paste -sd, -)
-          go test -v -race -covermode=atomic -coverpkg="$COVER_PKGS" -coverprofile=coverage.out $LIB_PKGS
+          go test -count=1 -v -race -covermode=atomic -coverpkg="$COVER_PKGS" -coverprofile=coverage.out $LIB_PKGS
           go build ./examples/...
+
+      - name: Enforce minimum library coverage
+        env:
+          MIN_COVERAGE: "95"
+        run: |
+          go tool cover -func=coverage.out | awk -v min="$MIN_COVERAGE" '
+            /^total:/ { found = 1; pct = $3 + 0; print "Library coverage: " $3 " (minimum " min "%)" }
+            END { exit !(found && pct >= min) }'
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4

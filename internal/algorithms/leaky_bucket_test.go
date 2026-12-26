@@ -318,3 +318,20 @@ func BenchmarkLeakyBucket_ParallelSingleKey(b *testing.B) {
 func BenchmarkLeakyBucket_ParallelMultiKey(b *testing.B) {
 	benchmarkLimiterParallel(b, NewLeakyBucketLimiter, true)
 }
+
+func TestLeakyBucket_LongIdleDrainsToEmpty(t *testing.T) {
+	limiter := NewLeakyBucketLimiter(core.Config{
+		Limit: 10, Window: time.Hour, Metrics: &core.NoopMetrics{},
+	}, &getFailAfterNStore{failAfter: 100, data: map[string]float64{
+		"gorl:lb:{k}:water": 3,
+		"gorl:lb:{k}:leak":  float64(time.Now().Add(-2 * time.Hour).UnixNano()),
+	}})
+
+	res, err := limiter.Allow(context.Background(), "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Allowed || res.Remaining != 9 {
+		t.Fatalf("got allowed=%v remaining=%d, want allowed with 9", res.Allowed, res.Remaining)
+	}
+}
