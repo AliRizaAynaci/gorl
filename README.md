@@ -636,8 +636,9 @@ context deadlines while waiting for a reply, and `LocalFallback` cannot cut off 
 
 With `LocalFallback`, GoRL waits at most 100ms for Redis. After 5 failures in a row it
 stops asking and sends one request per second to check whether Redis is back. While it is
-down each instance counts from zero on its own, so the total limit can reach the configured
-limit times the number of instances. It cannot be combined with `FailOpen`, and Redis must
+down each instance counts from zero on its own, so together the instances can allow the
+configured limit times the number of instances, on top of what Redis already allowed in the
+same window. It cannot be combined with `FailOpen`, and Redis must
 still be reachable when a limiter is created from `RedisURL`.
 
 #### Taking denied traffic off Redis

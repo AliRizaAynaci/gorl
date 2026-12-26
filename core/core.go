@@ -39,8 +39,8 @@ type Config struct {
 	RedisURL string        // Redis connection string for distributed mode
 	FailOpen bool          // If true, allow requests when backend is unavailable
 	// LocalFallback keeps limiting from process memory while the backend is slow or
-	// unavailable. Each instance then counts on its own, so the total limit can grow
-	// up to the number of instances. Cannot be combined with FailOpen.
+	// unavailable. Each instance then counts on its own and can allow up to Limit, on top
+	// of what the backend already allowed. Cannot be combined with FailOpen.
 	LocalFallback bool
 	// LocalDenyCache answers repeated requests for an already denied key from process
 	// memory until RetryAfter has passed, without asking the backend. Clearing a key in
