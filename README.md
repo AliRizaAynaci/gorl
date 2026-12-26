@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="GoRL Logo" width="180"/>
+  <img src="assets/logo.png" alt="GoRL Logo" width="180"/>
 </p>
 
 <p align="center">
-  <a href="https://alirizaaynaci.github.io/gorl/"><strong>Read the GoRL documentation →</strong></a>
+  <a href="https://gorl.aynacialiriza.com"><strong>Read the GoRL documentation →</strong></a>
 </p>
 
 <p align="center">
@@ -180,25 +180,22 @@ defer resourceLimiter.Close()
 
 ## Docs
 
-The searchable documentation site is the primary guide:
+Guides, examples and reference are on the documentation site:
 
-- **[GoRL Documentation](https://alirizaaynaci.github.io/gorl/)**
-
-For offline reading or contributions, the same English Markdown sources remain
-available under [docs/README.md](docs/README.md).
+- **[GoRL Documentation](https://gorl.aynacialiriza.com)**
 
 Recommended entry points:
 
-- [Getting Started](docs/guides/getting-started.md)
-- [Choose an Algorithm](docs/concepts/algorithms.md)
-- [Keys and Resources](docs/concepts/keys-and-resources.md)
-- [System Overview](docs/architecture/system-overview.md)
-- [Concurrency and Lock Sharding](docs/architecture/concurrency.md)
-- [Distributed Semantics](docs/architecture/distributed-semantics.md)
-- [Middleware Guide](docs/guides/middleware.md)
-- [Redis in Production](docs/guides/redis-production.md)
-- [Troubleshooting](docs/guides/troubleshooting.md)
-- [Public API Reference](docs/reference/public-api.md)
+- [Getting Started](https://gorl.aynacialiriza.com/docs/guides/getting-started)
+- [Choose an Algorithm](https://gorl.aynacialiriza.com/docs/concepts/algorithms)
+- [Keys and Resources](https://gorl.aynacialiriza.com/docs/concepts/keys-and-resources)
+- [System Overview](https://gorl.aynacialiriza.com/docs/architecture/system-overview)
+- [Concurrency and Lock Sharding](https://gorl.aynacialiriza.com/docs/architecture/concurrency)
+- [Distributed Semantics](https://gorl.aynacialiriza.com/docs/architecture/distributed-semantics)
+- [Middleware Guide](https://gorl.aynacialiriza.com/docs/guides/middleware)
+- [Redis in Production](https://gorl.aynacialiriza.com/docs/guides/redis-production)
+- [Troubleshooting](https://gorl.aynacialiriza.com/docs/guides/troubleshooting)
+- [Public API Reference](https://gorl.aynacialiriza.com/docs/reference/public-api)
 
 ## Usage Examples
 
@@ -454,7 +451,7 @@ The two parallel columns are the interesting pair. `Parallel, single key` is
 slower than the sequential case because one key must stay serialized, while
 `Parallel, multi key` is the fastest column because unrelated keys hold different
 lock shards and run concurrently. See
-[Concurrency and lock sharding](docs/architecture/concurrency.md)
+[Concurrency and lock sharding](https://gorl.aynacialiriza.com/docs/architecture/concurrency)
 for how that works and what it changed.
 
 ### Redis Backend
@@ -478,7 +475,7 @@ their round trips. Compare Redis figures only against each other on the same hos
 and network path, never against the in-memory table.
 
 These are comparative figures from one machine, not latency guarantees. See
-[Benchmarking methodology](docs/contributing/benchmarking.md) for the control
+[Benchmarking methodology](https://gorl.aynacialiriza.com/docs/contributing/benchmarking) for the control
 group and A/B comparison rules behind any performance claim in this project.
 
 ## Storage Backends
@@ -532,7 +529,7 @@ For production latency budgets, `RedisURL` accepts standard `go-redis` query
 parameters such as `dial_timeout`, `read_timeout`, `write_timeout`, and
 `pool_size` (for example,
 `redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&pool_size=32`).
-See [Redis in Production](docs/guides/redis-production.md) for deployment guidance.
+See [Redis in Production](https://gorl.aynacialiriza.com/docs/guides/redis-production) for deployment guidance.
 
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
@@ -549,7 +546,7 @@ Current distributed guarantees depend on the selected algorithm.
 | Redis + Token Bucket | supported atomic shared-state path |
 | Redis + Leaky Bucket | supported atomic shared-state path |
 
-See [docs/architecture/distributed-semantics.md](docs/architecture/distributed-semantics.md)
+See [Distributed Semantics](https://gorl.aynacialiriza.com/docs/architecture/distributed-semantics)
 for the current support matrix and planned direction.
 
 ## Custom Storage Backend
@@ -565,7 +562,7 @@ To contribute or wire an additional storage backend (such as JetStream or Dynamo
 2. **Extend** `core.Config` (and `core.ResourceConfig` if applicable) in [`core/core.go`](core/core.go) and [`core/resource.go`](core/resource.go) with the backend's connection option.
 3. **Wire** the constructor in `newStore` inside [`limiter.go`](limiter.go).
 
-> **Note:** Built-in algorithms use in-process sharded locks on the generic `storage.Storage` path (`Get`/`Set`/`Incr`). For multi-instance atomic state transitions, see [Distributed Semantics](docs/architecture/distributed-semantics.md).
+> **Note:** Built-in algorithms use in-process sharded locks on the generic `storage.Storage` path (`Get`/`Set`/`Incr`). For multi-instance atomic state transitions, see [Distributed Semantics](https://gorl.aynacialiriza.com/docs/architecture/distributed-semantics).
 
 ## Key Selection
 
