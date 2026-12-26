@@ -595,28 +595,47 @@ For Redis Cluster, Sentinel, or custom TLS and authentication, pass your own
 `go-redis` client:
 
 ```go
+package main
+
 import (
+  "context"
+  "fmt"
+  "time"
+
   "github.com/AliRizaAynaci/gorl/v2"
   "github.com/AliRizaAynaci/gorl/v2/core"
   gorlredis "github.com/AliRizaAynaci/gorl/v2/storage/redis"
   "github.com/redis/go-redis/v9"
 )
 
-client := redis.NewClusterClient(&redis.ClusterOptions{
-  Addrs: []string{"redis-1:6379", "redis-2:6379", "redis-3:6379"},
-})
-defer client.Close()
+func main() {
+  client := redis.NewClusterClient(&redis.ClusterOptions{
+    Addrs:                 []string{"redis-1:6379", "redis-2:6379", "redis-3:6379"},
+    ContextTimeoutEnabled: true,
+  })
+  defer client.Close()
 
-store, err := gorlredis.NewRedisStoreFromClient(client)
-if err != nil {
-  panic(err)
+  store, err := gorlredis.NewRedisStoreFromClient(client)
+  if err != nil {
+    panic(err)
+  }
+
+  limiter, err := gorl.NewWithStore(core.Config{
+    Strategy: core.SlidingWindow,
+    Limit:    100,
+    Window:   time.Minute,
+  }, store)
+  if err != nil {
+    panic(err)
+  }
+  defer limiter.Close()
+
+  res, err := limiter.Allow(context.Background(), "user-123")
+  if err != nil {
+    panic(err)
+  }
+  fmt.Println("allowed:", res.Allowed, "remaining:", res.Remaining)
 }
-
-limiter, err := gorl.NewWithStore(core.Config{
-  Strategy: core.SlidingWindow,
-  Limit:    100,
-  Window:   time.Minute,
-}, store)
 ```
 
 You own that client: closing the limiter leaves it open. Leave `RedisURL` empty.
