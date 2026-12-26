@@ -49,7 +49,7 @@ func latencyKey(b *testing.B) string {
 
 func newLatencyLimiter(b *testing.B, cfg core.Config) core.Limiter {
 	b.Helper()
-	cfg.Window = time.Hour
+	cfg.Window = testWindow
 	limiter, err := New(cfg)
 	if err != nil {
 		b.Fatal(err)
@@ -91,8 +91,8 @@ func newAttackedLimiter(b *testing.B, cfg core.Config) core.ResourceLimiter {
 		Strategy:       cfg.Strategy,
 		RedisURL:       cfg.RedisURL,
 		LocalDenyCache: cfg.LocalDenyCache,
-		DefaultPolicy:  core.ResourcePolicy{Limit: latencyUnlimited, Window: time.Hour},
-		Resources:      map[string]core.ResourcePolicy{"attack": {Limit: 1, Window: time.Hour}},
+		DefaultPolicy:  core.ResourcePolicy{Limit: latencyUnlimited, Window: testWindow},
+		Resources:      map[string]core.ResourcePolicy{"attack": {Limit: 1, Window: testWindow}},
 	})
 	if err != nil {
 		b.Fatal(err)

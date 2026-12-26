@@ -87,7 +87,7 @@ func TestStalledRedis_ContextDeadlineBoundsAllow(t *testing.T) {
 		t.Run(fmt.Sprintf("failOpen=%v", failOpen), func(t *testing.T) {
 			metrics := &recordingMetrics{}
 			limiter, err := New(core.Config{
-				Strategy: core.TokenBucket, Limit: 1, Window: time.Hour,
+				Strategy: core.TokenBucket, Limit: 1, Window: testWindow,
 				RedisURL: url, FailOpen: failOpen, Metrics: metrics,
 			})
 			if err != nil {
@@ -120,7 +120,7 @@ func TestLocalFallback_StalledRedis(t *testing.T) {
 			t.Parallel()
 			metrics := &recordingMetrics{}
 			limiter, err := New(core.Config{
-				Strategy: strategy, Limit: 2, Window: time.Hour,
+				Strategy: strategy, Limit: 2, Window: testWindow,
 				RedisURL: url, LocalFallback: true, Metrics: metrics,
 			})
 			if err != nil {
@@ -164,8 +164,8 @@ func TestLocalFallback_StopsAskingThenRecovers(t *testing.T) {
 	store := &flakyStore{Storage: inmem.NewInMemoryStore()}
 	limiter, err := NewResourceLimiterWithStore(core.ResourceConfig{
 		Strategy:      core.FixedWindow,
-		DefaultPolicy: core.ResourcePolicy{Limit: 1000, Window: time.Hour},
-		Resources:     map[string]core.ResourcePolicy{"login": {Limit: 1000, Window: time.Hour}},
+		DefaultPolicy: core.ResourcePolicy{Limit: 1000, Window: testWindow},
+		Resources:     map[string]core.ResourcePolicy{"login": {Limit: 1000, Window: testWindow}},
 		LocalFallback: true,
 	}, store)
 	if err != nil {
@@ -209,7 +209,7 @@ func TestLocalFallback_CallerCannotOpenBreaker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := &flakyStore{Storage: inmem.NewInMemoryStore()}
 			limiter, err := NewWithStore(core.Config{
-				Strategy: core.FixedWindow, Limit: 1, Window: time.Hour, LocalFallback: true,
+				Strategy: core.FixedWindow, Limit: 1, Window: testWindow, LocalFallback: true,
 			}, store)
 			if err != nil {
 				t.Fatal(err)
@@ -247,7 +247,7 @@ func TestLocalFallback_CallerCannotOpenBreaker(t *testing.T) {
 // Deadlines of the recommended length must still open the breaker when Redis stalls.
 func TestLocalFallback_ShortDeadlinesOpenBreakerOnStall(t *testing.T) {
 	limiter, err := New(core.Config{
-		Strategy: core.TokenBucket, Limit: 100, Window: time.Hour, RedisURL: startStalledRedis(t), LocalFallback: true,
+		Strategy: core.TokenBucket, Limit: 100, Window: testWindow, RedisURL: startStalledRedis(t), LocalFallback: true,
 	})
 	if err != nil {
 		t.Fatal(err)

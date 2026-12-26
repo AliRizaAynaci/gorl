@@ -14,6 +14,10 @@ import (
 	"github.com/AliRizaAynaci/gorl/v2/storage/inmem"
 )
 
+// testWindow is long because fixed windows align to the clock: with an hour, a test that
+// runs across the top of the hour sees its counter restart.
+const testWindow = 1000 * time.Hour
+
 // stallableProxy forwards to a real Redis and can freeze all traffic, which is what
 // a hung Redis looks like: connections stay open and nothing answers.
 type stallableProxy struct {
@@ -91,7 +95,7 @@ func TestSpec_OutageLifecycle(t *testing.T) {
 			var replicas [2]core.Limiter
 			for i := range replicas {
 				limiter, err := New(core.Config{
-					Strategy: strategy, Limit: limit, Window: time.Hour,
+					Strategy: strategy, Limit: limit, Window: testWindow,
 					RedisURL: proxy.url, LocalFallback: true, LocalDenyCache: true,
 				})
 				if err != nil {
@@ -214,7 +218,7 @@ func TestSpec_CachedDenialMatchesRedis(t *testing.T) {
 func TestSpec_CachedDenialDoesNotHideOutage(t *testing.T) {
 	store := &flakyStore{Storage: inmem.NewInMemoryStore()}
 	limiter, err := NewWithStore(core.Config{
-		Strategy: core.FixedWindow, Limit: 1, Window: time.Hour, LocalFallback: true, LocalDenyCache: true,
+		Strategy: core.FixedWindow, Limit: 1, Window: testWindow, LocalFallback: true, LocalDenyCache: true,
 	}, store)
 	if err != nil {
 		t.Fatal(err)

@@ -96,7 +96,7 @@ func TestWithStore_ProvidedRedisClient(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					policy := core.ResourcePolicy{Limit: 2, Window: time.Hour}
+					policy := core.ResourcePolicy{Limit: 2, Window: testWindow}
 					limiter, err := NewWithStore(core.Config{
 						Strategy: strategy, Limit: policy.Limit, Window: policy.Window,
 					}, store)

@@ -93,7 +93,7 @@ func TestDenyCache_CachesOnlyBackendDenials(t *testing.T) {
 func TestDenyCache_DoesNotCacheFallbackDenials(t *testing.T) {
 	store := &flakyStore{Storage: inmem.NewInMemoryStore()}
 	limiter, err := NewWithStore(core.Config{
-		Strategy: core.FixedWindow, Limit: 1, Window: time.Hour, LocalFallback: true, LocalDenyCache: true,
+		Strategy: core.FixedWindow, Limit: 1, Window: testWindow, LocalFallback: true, LocalDenyCache: true,
 	}, store)
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +116,8 @@ func TestDenyCache_ConcurrentResources(t *testing.T) {
 	store := &flakyStore{Storage: inmem.NewInMemoryStore()}
 	limiter, err := NewResourceLimiterWithStore(core.ResourceConfig{
 		Strategy:       core.FixedWindow,
-		DefaultPolicy:  core.ResourcePolicy{Limit: 5, Window: time.Hour},
-		Resources:      map[string]core.ResourcePolicy{"login": {Limit: 2, Window: time.Hour}},
+		DefaultPolicy:  core.ResourcePolicy{Limit: 5, Window: testWindow},
+		Resources:      map[string]core.ResourcePolicy{"login": {Limit: 2, Window: testWindow}},
 		LocalDenyCache: true,
 	}, store)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestDenyCache_KeepsLimitOnRedis(t *testing.T) {
 	for _, strategy := range allStrategies {
 		t.Run(string(strategy), func(t *testing.T) {
 			limiter, err := New(core.Config{
-				Strategy: strategy, Limit: 2, Window: time.Hour, RedisURL: url, LocalDenyCache: true,
+				Strategy: strategy, Limit: 2, Window: testWindow, RedisURL: url, LocalDenyCache: true,
 			})
 			if err != nil {
 				t.Fatal(err)
