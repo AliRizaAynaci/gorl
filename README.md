@@ -56,7 +56,7 @@ GoRL is a modular, production-minded rate limiter library for Go. Four algorithm
 * **Algorithms**: Fixed Window, Sliding Window, Token Bucket, Leaky Bucket
 * **Storage**: In-memory, Redis, or any custom store (via `Storage` interface)
 * **Atomic Redis Execution**: Built-in Redis-backed limiters use Lua-scripted state transitions
-* **Fail-Open / Fail-Close**: Configurable policy on backend errors
+* **Fail-Open / Fail-Close / Local Fallback**: Configurable policy on backend errors
 * **Key Extraction**: Built-in strategies (remote IP, trusted-proxy forwarded IP, header, path) or custom
 * **Resource-Scoped Policies**: Optional per-resource overrides while keeping a shared store and strategy
 * **Metrics Collector**: Optional abstraction for counters and histograms, zero-cost when unused
@@ -404,6 +404,11 @@ func main() {
 }
 ```
 
+The collector exports `allow_total`, `deny_total`, `request_duration_seconds` and
+`backend_errors_total`. Alert on the last one: with `FailOpen` or `LocalFallback` it is the
+only sign that the backend is failing. A custom collector receives the same signal by
+implementing `core.ErrorRecorder`.
+
 ## Benchmarks
 
 Every figure is the **median of 10 samples** summarized with `benchstat`, measured
@@ -528,7 +533,9 @@ store, err := redis.NewRedisStore("redis://localhost:6379/0")
 For production latency budgets, `RedisURL` accepts standard `go-redis` query
 parameters such as `dial_timeout`, `read_timeout`, `write_timeout`, and
 `pool_size` (for example,
-`redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&pool_size=32`).
+`redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&max_retries=-1&pool_size=32`).
+`max_retries=-1` turns retries off; by default a timed-out call is retried three times,
+which multiplies the wait. A deadline on the context passed to `Allow` also bounds the call.
 See [Redis in Production](https://gorl.aynacialiriza.com/docs/guides/redis-production) for deployment guidance.
 
 For Redis Cluster, Sentinel, or custom TLS and authentication, pass your own
@@ -565,6 +572,23 @@ You own that client: closing the limiter leaves it open. Leave `RedisURL` empty.
 Limiters that share a Redis database and a strategy also share the counter of any key
 they have in common. Give each limiter its own keys, for example `api:user-1` and
 `login:user-1`, or use one resource-scoped limiter.
+
+Set `ContextTimeoutEnabled: true` in your client's options. Without it `go-redis` ignores
+context deadlines while waiting for a reply, and `LocalFallback` cannot cut off a slow Redis.
+
+#### When Redis is slow or down
+
+| Setting | Behavior |
+| --- | --- |
+| default (fail-close) | `Allow` returns the error |
+| `FailOpen: true` | every request is allowed |
+| `LocalFallback: true` | each instance keeps limiting from its own memory |
+
+With `LocalFallback`, GoRL waits at most 100ms for Redis. After 5 failures in a row it
+stops asking and sends one request per second to check whether Redis is back. While it is
+down each instance counts from zero on its own, so the total limit can reach the configured
+limit times the number of instances. It cannot be combined with `FailOpen`, and Redis must
+still be reachable when a limiter is created from `RedisURL`.
 
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path

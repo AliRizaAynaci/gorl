@@ -2,6 +2,7 @@ package algorithms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -102,6 +103,10 @@ func buildRedisScriptResult(limit int, values []int64) (core.Result, error) {
 func failOpenHandler(start time.Time, err error, failOpen bool, m core.MetricsCollector, limit int) (core.Result, error, bool) {
 	if err == nil {
 		return core.Result{}, nil, false
+	}
+	// A canceled request is the caller leaving, not a backend error.
+	if recorder, ok := m.(core.ErrorRecorder); ok && !errors.Is(err, context.Canceled) {
+		recorder.IncError()
 	}
 	if failOpen {
 		m.ObserveLatency(time.Since(start))

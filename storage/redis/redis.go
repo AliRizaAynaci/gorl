@@ -26,6 +26,8 @@ func NewRedisStore(redisURL string) (storage.Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
+	// Without this go-redis ignores context deadlines while reading and writing.
+	opt.ContextTimeoutEnabled = true
 	client := goredis.NewClient(opt)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

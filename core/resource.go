@@ -24,12 +24,16 @@ type ResourceConfig struct {
 	Resources     map[string]ResourcePolicy // Per-resource policy overrides
 	RedisURL      string                    // Redis connection string for distributed mode
 	FailOpen      bool                      // If true, allow requests when backend is unavailable
+	LocalFallback bool                      // If true, limit from process memory when backend is unavailable; see Config.LocalFallback
 	// Optional: metrics collector (nil -> NoopMetrics)
 	Metrics MetricsCollector
 }
 
 // Validate checks the resource-scoped configuration for common errors.
 func (c ResourceConfig) Validate() error {
+	if err := validateFailurePolicy(c.FailOpen, c.LocalFallback); err != nil {
+		return err
+	}
 	if err := c.DefaultPolicy.Validate(); err != nil {
 		return fmt.Errorf("default policy: %w", err)
 	}
@@ -50,6 +54,13 @@ type ResourceLimiter interface {
 	AllowResource(ctx context.Context, resource, key string) (Result, error)
 	// Close releases any resources held by the limiter.
 	Close() error
+}
+
+func validateFailurePolicy(failOpen, localFallback bool) error {
+	if failOpen && localFallback {
+		return fmt.Errorf("%w: FailOpen and LocalFallback cannot both be enabled", ErrConfigInvalid)
+	}
+	return nil
 }
 
 func validateLimitWindow(limit int, window time.Duration) error {

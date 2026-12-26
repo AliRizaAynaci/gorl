@@ -13,11 +13,12 @@ import (
 )
 
 type resourceConfigDocument struct {
-	Strategy  core.StrategyType                 `json:"strategy" yaml:"strategy"`
-	RedisURL  string                            `json:"redis_url" yaml:"redis_url"`
-	FailOpen  bool                              `json:"fail_open" yaml:"fail_open"`
-	Default   resourcePolicyDocument            `json:"default" yaml:"default"`
-	Resources map[string]resourcePolicyDocument `json:"resources" yaml:"resources"`
+	Strategy      core.StrategyType                 `json:"strategy" yaml:"strategy"`
+	RedisURL      string                            `json:"redis_url" yaml:"redis_url"`
+	FailOpen      bool                              `json:"fail_open" yaml:"fail_open"`
+	LocalFallback bool                              `json:"local_fallback" yaml:"local_fallback"`
+	Default       resourcePolicyDocument            `json:"default" yaml:"default"`
+	Resources     map[string]resourcePolicyDocument `json:"resources" yaml:"resources"`
 }
 
 type resourceConfigEnvelope struct {
@@ -85,6 +86,7 @@ func (d resourceConfigDocument) toCore() (core.ResourceConfig, error) {
 		Resources:     resources,
 		RedisURL:      d.RedisURL,
 		FailOpen:      d.FailOpen,
+		LocalFallback: d.LocalFallback,
 	}
 
 	if err := cfg.Validate(); err != nil {

@@ -11,6 +11,7 @@ import (
 type PromMetrics struct {
 	allow   prometheus.Counter
 	deny    prometheus.Counter
+	errors  prometheus.Counter
 	latency prometheus.Histogram
 }
 
@@ -29,6 +30,12 @@ func NewPrometheusCollector(namespace, subsystem string) *PromMetrics {
 			Name:      "deny_total",
 			Help:      "Total number of denied requests",
 		}),
+		errors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace,
+			Subsystem: subsystem,
+			Name:      "backend_errors_total",
+			Help:      "Total number of rate limit decisions the storage backend failed to make",
+		}),
 		latency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: namespace,
 			Subsystem: subsystem,
@@ -41,7 +48,7 @@ func NewPrometheusCollector(namespace, subsystem string) *PromMetrics {
 
 // RegisterPrometheusCollectors  registers the PromMetrics collectors with the default Prometheus registry.
 func RegisterPrometheusCollectors(m *PromMetrics) {
-	prometheus.MustRegister(m.allow, m.deny, m.latency)
+	prometheus.MustRegister(m.allow, m.deny, m.errors, m.latency)
 }
 
 // IncAllow increments the allowed requests counter.
@@ -54,6 +61,11 @@ func (m *PromMetrics) IncDeny() {
 	m.deny.Inc()
 }
 
+// IncError increments the backend errors counter.
+func (m *PromMetrics) IncError() {
+	m.errors.Inc()
+}
+
 // ObserveLatency observes a request processing duration in seconds.
 func (m *PromMetrics) ObserveLatency(d time.Duration) {
 	m.latency.Observe(d.Seconds())
@@ -61,3 +73,6 @@ func (m *PromMetrics) ObserveLatency(d time.Duration) {
 
 // Ensure PromMetrics implements core.MetricsCollector.
 var _ core.MetricsCollector = (*PromMetrics)(nil)
+
+// Ensure PromMetrics implements core.ErrorRecorder.
+var _ core.ErrorRecorder = (*PromMetrics)(nil)

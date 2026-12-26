@@ -35,6 +35,9 @@ func New(cfg core.Config) (core.Limiter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.RedisURL == "" {
+		cfg.LocalFallback = false // the backend is already local
+	}
 
 	return newLimiter(cfg, store, constructor), nil
 }
@@ -65,6 +68,9 @@ func NewResourceLimiter(cfg core.ResourceConfig) (core.ResourceLimiter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.RedisURL == "" {
+		cfg.LocalFallback = false // the backend is already local
+	}
 
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 	return newResourceRouter(cfg, store, constructor), nil
@@ -87,7 +93,20 @@ func NewResourceLimiterWithStore(cfg core.ResourceConfig, store storage.Storage)
 
 func newLimiter(cfg core.Config, store storage.Storage, constructor limiterConstructor) core.Limiter {
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
-	return constructor(cfg, store)
+	return buildLimiter(cfg, store, newLocalState(cfg.LocalFallback), constructor)
+}
+
+// buildLimiter creates the algorithm on store and adds the enabled local layers.
+func buildLimiter(cfg core.Config, store storage.Storage, local *localState, constructor limiterConstructor) core.Limiter {
+	limiter := constructor(cfg, store)
+	if cfg.LocalFallback {
+		limiter = &fallbackLimiter{
+			remote:  limiter,
+			local:   constructor(cfg, local.store),
+			breaker: local.breaker,
+		}
+	}
+	return limiter
 }
 
 func resolveConstructor(strategy core.StrategyType, validationErr error) (limiterConstructor, error) {
