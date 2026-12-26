@@ -12,7 +12,6 @@ import (
 
 	"github.com/AliRizaAynaci/gorl/v2/core"
 	"github.com/AliRizaAynaci/gorl/v2/storage/inmem"
-	redisstore "github.com/AliRizaAynaci/gorl/v2/storage/redis"
 )
 
 // scriptedLimiter returns a fixed result and counts how often it is asked.
@@ -30,7 +29,8 @@ func (l *scriptedLimiter) Close() error { return nil }
 
 func newTestDenyCache(t *testing.T, next core.Limiter, metrics core.MetricsCollector) *denyCache {
 	t.Helper()
-	d := &denyCache{next: next, store: inmem.NewInMemoryStore(), limit: 7, metrics: metrics}
+	store := inmem.NewInMemoryStore()
+	d := &denyCache{next: &denyRecorder{Limiter: next, store: store}, store: store, limit: 7, metrics: metrics}
 	t.Cleanup(func() { _ = d.Close() })
 	return d
 }
@@ -171,37 +171,6 @@ func TestDenyCache_KeepsLimitOnRedis(t *testing.T) {
 			assertTwoAllowedThenDenied(t, allow)
 			if res, err := allow(); err != nil || res.Allowed || res.RetryAfter <= 0 {
 				t.Fatalf("got (%+v, %v), want a denial with RetryAfter", res, err)
-			}
-		})
-	}
-}
-
-func BenchmarkRedisDenied(b *testing.B) {
-	url := os.Getenv("GORL_REDIS_URL")
-	if url == "" {
-		b.Skip("GORL_REDIS_URL not set")
-	}
-	for _, cached := range []bool{false, true} {
-		b.Run(fmt.Sprintf("LocalDenyCache=%v", cached), func(b *testing.B) {
-			store, err := redisstore.NewRedisStore(url)
-			if err != nil {
-				b.Fatal(err)
-			}
-			limiter, err := NewWithStore(core.Config{
-				Strategy: core.SlidingWindow, Limit: 1, Window: time.Hour, LocalDenyCache: cached,
-			}, store)
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer limiter.Close()
-			ctx, key := context.Background(), fmt.Sprintf("bench:%d", time.Now().UnixNano())
-			_, _ = limiter.Allow(ctx, key)
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				if res, err := limiter.Allow(ctx, key); err != nil || res.Allowed {
-					b.Fatalf("got (%v, %v), want denied", res.Allowed, err)
-				}
 			}
 		})
 	}

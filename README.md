@@ -602,6 +602,9 @@ In `BenchmarkRedisDenied` (Apple M4, local Redis in Docker) a denied request wen
 If you unblock a client by deleting its key in Redis, instances that already denied it keep
 doing so until `RetryAfter` has passed.
 
+Combined with `LocalFallback`, remembered denials are checked first. A client that Redis
+already denied therefore stays denied during an outage instead of getting a fresh local quota.
+
 Both settings are also available on `ResourceConfig` and in config files as
 `local_fallback` and `local_deny_cache`.
 

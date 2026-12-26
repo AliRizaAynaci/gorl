@@ -97,18 +97,21 @@ func newLimiter(cfg core.Config, store storage.Storage, constructor limiterConst
 }
 
 // buildLimiter creates the algorithm on store and adds the enabled local layers.
+// A request passes them in this order: remembered denials, circuit breaker, backend.
 func buildLimiter(cfg core.Config, store storage.Storage, local *localState, constructor limiterConstructor) core.Limiter {
 	limiter := constructor(cfg, store)
 	if cfg.LocalDenyCache {
-		limiter = &denyCache{next: limiter, store: local.store, limit: cfg.Limit, metrics: cfg.Metrics}
+		limiter = &denyRecorder{Limiter: limiter, store: local.store}
 	}
-	// Outermost, so that only the backend's own denials are cached.
 	if cfg.LocalFallback {
 		limiter = &fallbackLimiter{
 			remote:  limiter,
 			local:   constructor(cfg, local.store),
 			breaker: local.breaker,
 		}
+	}
+	if cfg.LocalDenyCache {
+		limiter = &denyCache{next: limiter, store: local.store, limit: cfg.Limit, metrics: cfg.Metrics}
 	}
 	return limiter
 }
