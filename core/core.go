@@ -42,6 +42,10 @@ type Config struct {
 	// unavailable. Each instance then counts on its own, so the total limit can grow
 	// up to the number of instances. Cannot be combined with FailOpen.
 	LocalFallback bool
+	// LocalDenyCache answers repeated requests for an already denied key from process
+	// memory until RetryAfter has passed, without asking the backend. Clearing a key in
+	// the backend by hand does not take effect on an instance until then.
+	LocalDenyCache bool
 	// Optional: metrics collector (nil → NoopMetrics)
 	Metrics MetricsCollector
 }

@@ -27,8 +27,8 @@ type localState struct {
 }
 
 // newLocalState returns nil when no local layer is enabled.
-func newLocalState(localFallback bool) *localState {
-	if !localFallback {
+func newLocalState(enabled bool) *localState {
+	if !enabled {
 		return nil
 	}
 	return &localState{store: inmem.NewInMemoryStore(), breaker: newCircuitBreaker()}

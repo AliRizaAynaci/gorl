@@ -19,12 +19,13 @@ func (p ResourcePolicy) Validate() error {
 
 // ResourceConfig holds the configuration for creating a resource-scoped limiter.
 type ResourceConfig struct {
-	Strategy      StrategyType              // Rate limiting algorithm to use across all resources
-	DefaultPolicy ResourcePolicy            // Fallback policy for resources not present in Resources
-	Resources     map[string]ResourcePolicy // Per-resource policy overrides
-	RedisURL      string                    // Redis connection string for distributed mode
-	FailOpen      bool                      // If true, allow requests when backend is unavailable
-	LocalFallback bool                      // If true, limit from process memory when backend is unavailable; see Config.LocalFallback
+	Strategy       StrategyType              // Rate limiting algorithm to use across all resources
+	DefaultPolicy  ResourcePolicy            // Fallback policy for resources not present in Resources
+	Resources      map[string]ResourcePolicy // Per-resource policy overrides
+	RedisURL       string                    // Redis connection string for distributed mode
+	FailOpen       bool                      // If true, allow requests when backend is unavailable
+	LocalFallback  bool                      // If true, limit from process memory when backend is unavailable; see Config.LocalFallback
+	LocalDenyCache bool                      // If true, answer repeated denials from process memory; see Config.LocalDenyCache
 	// Optional: metrics collector (nil -> NoopMetrics)
 	Metrics MetricsCollector
 }

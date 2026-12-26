@@ -590,6 +590,21 @@ down each instance counts from zero on its own, so the total limit can reach the
 limit times the number of instances. It cannot be combined with `FailOpen`, and Redis must
 still be reachable when a limiter is created from `RedisURL`.
 
+#### Taking denied traffic off Redis
+
+`LocalDenyCache: true` remembers a Redis denial in process memory until its `RetryAfter`
+has passed and answers repeated requests for that key from there. The limit stays exact,
+because Redis would have denied those requests too. Allowed requests always go to Redis, so
+this helps with abusive or misbehaving clients, not with traffic that stays under its limit.
+In `BenchmarkRedisDenied` (Apple M4, local Redis in Docker) a denied request went from about
+175 µs to 0.14 µs.
+
+If you unblock a client by deleting its key in Redis, instances that already denied it keep
+doing so until `RetryAfter` has passed.
+
+Both settings are also available on `ResourceConfig` and in config files as
+`local_fallback` and `local_deny_cache`.
+
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
 * **Use case**: shared state across services

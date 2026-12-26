@@ -36,7 +36,7 @@ func New(cfg core.Config) (core.Limiter, error) {
 		return nil, err
 	}
 	if cfg.RedisURL == "" {
-		cfg.LocalFallback = false // the backend is already local
+		cfg.LocalFallback, cfg.LocalDenyCache = false, false // the backend is already local
 	}
 
 	return newLimiter(cfg, store, constructor), nil
@@ -69,7 +69,7 @@ func NewResourceLimiter(cfg core.ResourceConfig) (core.ResourceLimiter, error) {
 		return nil, err
 	}
 	if cfg.RedisURL == "" {
-		cfg.LocalFallback = false // the backend is already local
+		cfg.LocalFallback, cfg.LocalDenyCache = false, false // the backend is already local
 	}
 
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
@@ -93,12 +93,16 @@ func NewResourceLimiterWithStore(cfg core.ResourceConfig, store storage.Storage)
 
 func newLimiter(cfg core.Config, store storage.Storage, constructor limiterConstructor) core.Limiter {
 	cfg.Metrics = normalizeMetrics(cfg.Metrics)
-	return buildLimiter(cfg, store, newLocalState(cfg.LocalFallback), constructor)
+	return buildLimiter(cfg, store, newLocalState(cfg.LocalFallback || cfg.LocalDenyCache), constructor)
 }
 
 // buildLimiter creates the algorithm on store and adds the enabled local layers.
 func buildLimiter(cfg core.Config, store storage.Storage, local *localState, constructor limiterConstructor) core.Limiter {
 	limiter := constructor(cfg, store)
+	if cfg.LocalDenyCache {
+		limiter = &denyCache{next: limiter, store: local.store, limit: cfg.Limit, metrics: cfg.Metrics}
+	}
+	// Outermost, so that only the backend's own denials are cached.
 	if cfg.LocalFallback {
 		limiter = &fallbackLimiter{
 			remote:  limiter,

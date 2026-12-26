@@ -62,6 +62,7 @@ func TestLoadResourceConfig_YAML(t *testing.T) {
 gorl:
   strategy: token_bucket
   local_fallback: true
+  local_deny_cache: true
   default:
     limit: 20
     window: 30s
@@ -75,8 +76,8 @@ gorl:
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !cfg.LocalFallback {
-		t.Fatal("expected local_fallback=true")
+	if !cfg.LocalFallback || !cfg.LocalDenyCache {
+		t.Fatal("expected local_fallback=true and local_deny_cache=true")
 	}
 
 	if cfg.Strategy != core.TokenBucket {

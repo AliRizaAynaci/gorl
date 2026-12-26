@@ -49,7 +49,7 @@ func newResourceRouter(
 	store storage.Storage,
 	constructor func(core.Config, storage.Storage) core.Limiter,
 ) core.ResourceLimiter {
-	local := newLocalState(cfg.LocalFallback)
+	local := newLocalState(cfg.LocalFallback || cfg.LocalDenyCache)
 	defaultLimiter := buildLimiter(resourceConfigToCore(cfg, cfg.DefaultPolicy), wrapSharedStore(store), local, constructor)
 	limiters := make(map[string]core.Limiter, len(cfg.Resources))
 	for resource, policy := range cfg.Resources {
@@ -84,13 +84,14 @@ func (r *resourceRouter) Close() error {
 
 func resourceConfigToCore(cfg core.ResourceConfig, policy core.ResourcePolicy) core.Config {
 	return core.Config{
-		Strategy:      cfg.Strategy,
-		Limit:         policy.Limit,
-		Window:        policy.Window,
-		RedisURL:      cfg.RedisURL,
-		FailOpen:      cfg.FailOpen,
-		LocalFallback: cfg.LocalFallback,
-		Metrics:       cfg.Metrics,
+		Strategy:       cfg.Strategy,
+		Limit:          policy.Limit,
+		Window:         policy.Window,
+		RedisURL:       cfg.RedisURL,
+		FailOpen:       cfg.FailOpen,
+		LocalFallback:  cfg.LocalFallback,
+		LocalDenyCache: cfg.LocalDenyCache,
+		Metrics:        cfg.Metrics,
 	}
 }
 
