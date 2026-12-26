@@ -49,8 +49,29 @@ jobs:
       - name: Verify go.mod and go.sum are tidy
         run: go mod tidy -diff
 
+      - name: Start Redis Cluster
+        shell: bash
+        run: |
+          docker run -d --name redis-cluster -p 17001-17003:17001-17003 redis:7 sh -c '
+            for p in 17001 17002 17003; do
+              mkdir -p /nodes/$p
+              redis-server --port $p --dir /nodes/$p --cluster-enabled yes \
+                --cluster-announce-ip 127.0.0.1 --protected-mode no --daemonize yes
+            done
+            sleep 1
+            redis-cli --cluster create 127.0.0.1:17001 127.0.0.1:17002 127.0.0.1:17003 --cluster-yes
+            exec tail -f /dev/null'
+          for _ in $(seq 30); do
+            docker exec redis-cluster redis-cli -p 17001 cluster info | grep -q cluster_state:ok && exit 0
+            sleep 1
+          done
+          docker logs redis-cluster
+          exit 1
+
       - name: Run tests with race detector and coverage
         shell: bash
+        env:
+          GORL_REDIS_CLUSTER_ADDRS: 127.0.0.1:17001,127.0.0.1:17002,127.0.0.1:17003
         run: |
           # -count=1: cached results carry coverage recorded against older source lines.
           LIB_PKGS=$(go list ./... | grep -v '/examples/')
