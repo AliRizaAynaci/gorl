@@ -4,6 +4,8 @@
 package gorl
 
 import (
+	"fmt"
+
 	"github.com/AliRizaAynaci/gorl/v2/core"
 	"github.com/AliRizaAynaci/gorl/v2/internal/algorithms"
 	"github.com/AliRizaAynaci/gorl/v2/storage"
@@ -11,7 +13,9 @@ import (
 	"github.com/AliRizaAynaci/gorl/v2/storage/redis"
 )
 
-var strategyRegistry = map[core.StrategyType]func(core.Config, storage.Storage) core.Limiter{
+type limiterConstructor = func(core.Config, storage.Storage) core.Limiter
+
+var strategyRegistry = map[core.StrategyType]limiterConstructor{
 	core.FixedWindow:   algorithms.NewFixedWindowLimiter,
 	core.TokenBucket:   algorithms.NewTokenBucketLimiter,
 	core.SlidingWindow: algorithms.NewSlidingWindowLimiter,
@@ -22,41 +26,89 @@ var strategyRegistry = map[core.StrategyType]func(core.Config, storage.Storage) 
 // If cfg.RedisURL is provided, Redis is used as the storage backend. Otherwise, an in-memory backend is used.
 // Supported strategies: FixedWindow, TokenBucket, SlidingWindow, LeakyBucket.
 func New(cfg core.Config) (core.Limiter, error) {
-	if err := cfg.Validate(); err != nil {
+	constructor, err := resolveConstructor(cfg.Strategy, cfg.Validate())
+	if err != nil {
 		return nil, err
 	}
-	constructor, ok := strategyRegistry[cfg.Strategy]
-	if !ok {
-		return nil, core.ErrUnknownStrategy
-	}
-	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 
 	store, err := newStore(cfg.RedisURL)
 	if err != nil {
 		return nil, err
 	}
 
-	return constructor(cfg, store), nil
+	return newLimiter(cfg, store, constructor), nil
+}
+
+// NewWithStore creates a rate limiter on top of an existing storage backend, such as
+// one returned by redis.NewRedisStoreFromClient or a custom storage.Storage.
+// cfg.RedisURL must be empty. Closing the limiter closes the store.
+func NewWithStore(cfg core.Config, store storage.Storage) (core.Limiter, error) {
+	constructor, err := resolveConstructor(cfg.Strategy, cfg.Validate())
+	if err != nil {
+		return nil, err
+	}
+	if err := validateProvidedStore(cfg.RedisURL, store); err != nil {
+		return nil, err
+	}
+	return newLimiter(cfg, store, constructor), nil
 }
 
 // NewResourceLimiter creates a resource-scoped limiter that shares a single storage backend
 // while allowing per-resource policies under the same strategy.
 func NewResourceLimiter(cfg core.ResourceConfig) (core.ResourceLimiter, error) {
-	if err := cfg.Validate(); err != nil {
+	constructor, err := resolveConstructor(cfg.Strategy, cfg.Validate())
+	if err != nil {
 		return nil, err
 	}
-	constructor, ok := strategyRegistry[cfg.Strategy]
-	if !ok {
-		return nil, core.ErrUnknownStrategy
-	}
-	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 
 	store, err := newStore(cfg.RedisURL)
 	if err != nil {
 		return nil, err
 	}
 
+	cfg.Metrics = normalizeMetrics(cfg.Metrics)
 	return newResourceRouter(cfg, store, constructor), nil
+}
+
+// NewResourceLimiterWithStore is NewResourceLimiter on top of an existing storage backend.
+// cfg.RedisURL must be empty. Closing the limiter closes the store.
+func NewResourceLimiterWithStore(cfg core.ResourceConfig, store storage.Storage) (core.ResourceLimiter, error) {
+	constructor, err := resolveConstructor(cfg.Strategy, cfg.Validate())
+	if err != nil {
+		return nil, err
+	}
+	if err := validateProvidedStore(cfg.RedisURL, store); err != nil {
+		return nil, err
+	}
+
+	cfg.Metrics = normalizeMetrics(cfg.Metrics)
+	return newResourceRouter(cfg, store, constructor), nil
+}
+
+func newLimiter(cfg core.Config, store storage.Storage, constructor limiterConstructor) core.Limiter {
+	cfg.Metrics = normalizeMetrics(cfg.Metrics)
+	return constructor(cfg, store)
+}
+
+func resolveConstructor(strategy core.StrategyType, validationErr error) (limiterConstructor, error) {
+	if validationErr != nil {
+		return nil, validationErr
+	}
+	constructor, ok := strategyRegistry[strategy]
+	if !ok {
+		return nil, core.ErrUnknownStrategy
+	}
+	return constructor, nil
+}
+
+func validateProvidedStore(redisURL string, store storage.Storage) error {
+	if store == nil {
+		return fmt.Errorf("%w: store must not be nil", core.ErrConfigInvalid)
+	}
+	if redisURL != "" {
+		return fmt.Errorf("%w: RedisURL must be empty when a store is provided", core.ErrConfigInvalid)
+	}
+	return nil
 }
 
 func normalizeMetrics(metrics core.MetricsCollector) core.MetricsCollector {

@@ -531,6 +531,37 @@ parameters such as `dial_timeout`, `read_timeout`, `write_timeout`, and
 `redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&pool_size=32`).
 See [Redis in Production](https://gorl.aynacialiriza.com/docs/guides/redis-production) for deployment guidance.
 
+For Redis Cluster, Sentinel, or custom TLS and authentication, pass your own
+`go-redis` client:
+
+```go
+import (
+  "github.com/AliRizaAynaci/gorl/v2"
+  "github.com/AliRizaAynaci/gorl/v2/core"
+  gorlredis "github.com/AliRizaAynaci/gorl/v2/storage/redis"
+  "github.com/redis/go-redis/v9"
+)
+
+client := redis.NewClusterClient(&redis.ClusterOptions{
+  Addrs: []string{"redis-1:6379", "redis-2:6379", "redis-3:6379"},
+})
+defer client.Close()
+
+store, err := gorlredis.NewRedisStoreFromClient(client)
+if err != nil {
+  panic(err)
+}
+
+limiter, err := gorl.NewWithStore(core.Config{
+  Strategy: core.SlidingWindow,
+  Limit:    100,
+  Window:   time.Minute,
+}, store)
+```
+
+You own that client: closing the limiter leaves it open. Leave `RedisURL` empty.
+`NewResourceLimiterWithStore` does the same for resource-scoped limits.
+
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
 * **Use case**: shared state across services
@@ -556,11 +587,9 @@ By default, `gorl.New(cfg core.Config)` selects:
 * **Redis** (when `cfg.RedisURL` is set)
 * **In-memory** (otherwise)
 
-To contribute or wire an additional storage backend (such as JetStream or DynamoDB):
-
-1. **Create** a package under `storage/yourmodule` that implements [`storage.Storage`](storage/storage.go) (`Incr`, `Get`, `Set`, `Close`).
-2. **Extend** `core.Config` (and `core.ResourceConfig` if applicable) in [`core/core.go`](core/core.go) and [`core/resource.go`](core/resource.go) with the backend's connection option.
-3. **Wire** the constructor in `newStore` inside [`limiter.go`](limiter.go).
+To use another backend (such as JetStream or DynamoDB), implement
+[`storage.Storage`](storage/storage.go) (`Incr`, `Get`, `Set`, `Close`) and pass it to
+`gorl.NewWithStore` or `gorl.NewResourceLimiterWithStore`. Closing the limiter closes the store.
 
 > **Note:** Built-in algorithms use in-process sharded locks on the generic `storage.Storage` path (`Get`/`Set`/`Incr`). For multi-instance atomic state transitions, see [Distributed Semantics](https://gorl.aynacialiriza.com/docs/architecture/distributed-semantics).
 
