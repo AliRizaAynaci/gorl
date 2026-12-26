@@ -136,9 +136,10 @@ func (t *TokenBucketLimiter) allowGeneric(ctx context.Context, start time.Time, 
 }
 
 func (t *TokenBucketLimiter) allowRedis(ctx context.Context, start time.Time, runner redisScriptRunner, key string) (core.Result, error) {
+	base := redisKeyBase(t.prefix, key)
 	keys := []string{
-		fmt.Sprintf("%s:{%s}:tokens", t.prefix, key),
-		fmt.Sprintf("%s:{%s}:refill", t.prefix, key),
+		base + ":tokens",
+		base + ":refill",
 	}
 
 	values, err := runner.EvalScript(

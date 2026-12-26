@@ -562,6 +562,10 @@ limiter, err := gorl.NewWithStore(core.Config{
 You own that client: closing the limiter leaves it open. Leave `RedisURL` empty.
 `NewResourceLimiterWithStore` does the same for resource-scoped limits.
 
+Limiters that share a Redis database and a strategy also share the counter of any key
+they have in common. Give each limiter its own keys, for example `api:user-1` and
+`login:user-1`, or use one resource-scoped limiter.
+
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
 * **Use case**: shared state across services

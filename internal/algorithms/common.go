@@ -30,6 +30,17 @@ const (
 	redisScriptLeakyBucket   = "leaky_bucket"
 )
 
+// redisKeyBase returns the shared part of a key's Redis names. The {hash tag} puts
+// all of them in one Redis Cluster slot, which multi-key scripts require. Redis
+// ignores an empty tag, so keys that would produce "{}" get a "_" inside the tag
+// and a separate namespace, which keeps them distinct from every other key.
+func redisKeyBase(prefix, key string) string {
+	if key == "" || key[0] == '}' {
+		return prefix + ":_:{_" + key + "}"
+	}
+	return prefix + ":{" + key + "}"
+}
+
 func clampDuration(d time.Duration) time.Duration {
 	if d < 0 {
 		return 0

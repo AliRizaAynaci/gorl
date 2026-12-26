@@ -96,7 +96,7 @@ func TestWithStore_ProvidedRedisClient(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					policy := core.ResourcePolicy{Limit: 2, Window: time.Minute}
+					policy := core.ResourcePolicy{Limit: 2, Window: time.Hour}
 					limiter, err := NewWithStore(core.Config{
 						Strategy: strategy, Limit: policy.Limit, Window: policy.Window,
 					}, store)
@@ -118,6 +118,14 @@ func TestWithStore_ProvidedRedisClient(t *testing.T) {
 							return resources.AllowResource(ctx, "login", key)
 						})
 					}
+
+					// Keys that could leave the hash tag empty and spread one key's state over several slots.
+					// The empty key is fixed and may hold state from an earlier run, so only its error is checked.
+					if _, err := limiter.Allow(ctx, ""); err != nil {
+						t.Fatalf("empty key: %v", err)
+					}
+					braceKey := fmt.Sprintf("}%s:%d", t.Name(), time.Now().UnixNano())
+					assertTwoAllowedThenDenied(t, func() (core.Result, error) { return limiter.Allow(ctx, braceKey) })
 
 					if err := errors.Join(limiter.Close(), resources.Close()); err != nil {
 						t.Fatal(err)
