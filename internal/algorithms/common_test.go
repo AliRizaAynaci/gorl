@@ -123,3 +123,17 @@ func TestRedisPath_ScriptFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestRedisKeyBase(t *testing.T) {
+	tests := map[string]string{
+		"user-1": "gorl:tb:{user-1}", // must not change: live counters use this name
+		"a}b":    "gorl:tb:{a}b}",
+		"":       "gorl:tb:_:{_}",
+		"}x":     "gorl:tb:_:{_}x}",
+	}
+	for key, want := range tests {
+		if got := redisKeyBase("gorl:tb", key); got != want {
+			t.Errorf("redisKeyBase(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

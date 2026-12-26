@@ -2,6 +2,7 @@ package gorl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -13,6 +14,7 @@ type resourceRouter struct {
 	defaultLimiter core.Limiter
 	limiters       map[string]core.Limiter
 	store          storage.Storage
+	local          *localState // nil when no local layer is enabled
 	closeOnce      sync.Once
 	closeErr       error
 }
@@ -47,16 +49,18 @@ func newResourceRouter(
 	store storage.Storage,
 	constructor func(core.Config, storage.Storage) core.Limiter,
 ) core.ResourceLimiter {
-	defaultLimiter := constructor(resourceConfigToCore(cfg, cfg.DefaultPolicy), wrapSharedStore(store))
+	local := newLocalState(cfg.LocalFallback || cfg.LocalDenyCache)
+	defaultLimiter := buildLimiter(resourceConfigToCore(cfg, cfg.DefaultPolicy), wrapSharedStore(store), local, constructor)
 	limiters := make(map[string]core.Limiter, len(cfg.Resources))
 	for resource, policy := range cfg.Resources {
-		limiters[resource] = constructor(resourceConfigToCore(cfg, policy), wrapSharedStore(store))
+		limiters[resource] = buildLimiter(resourceConfigToCore(cfg, policy), wrapSharedStore(store), local, constructor)
 	}
 
 	return &resourceRouter{
 		defaultLimiter: defaultLimiter,
 		limiters:       limiters,
 		store:          store,
+		local:          local,
 	}
 }
 
@@ -71,18 +75,23 @@ func (r *resourceRouter) AllowResource(ctx context.Context, resource, key string
 func (r *resourceRouter) Close() error {
 	r.closeOnce.Do(func() {
 		r.closeErr = r.store.Close()
+		if r.local != nil {
+			r.closeErr = errors.Join(r.closeErr, r.local.store.Close())
+		}
 	})
 	return r.closeErr
 }
 
 func resourceConfigToCore(cfg core.ResourceConfig, policy core.ResourcePolicy) core.Config {
 	return core.Config{
-		Strategy: cfg.Strategy,
-		Limit:    policy.Limit,
-		Window:   policy.Window,
-		RedisURL: cfg.RedisURL,
-		FailOpen: cfg.FailOpen,
-		Metrics:  cfg.Metrics,
+		Strategy:       cfg.Strategy,
+		Limit:          policy.Limit,
+		Window:         policy.Window,
+		RedisURL:       cfg.RedisURL,
+		FailOpen:       cfg.FailOpen,
+		LocalFallback:  cfg.LocalFallback,
+		LocalDenyCache: cfg.LocalDenyCache,
+		Metrics:        cfg.Metrics,
 	}
 }
 

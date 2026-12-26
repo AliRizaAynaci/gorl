@@ -2,6 +2,7 @@ package algorithms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,6 +30,17 @@ const (
 	redisScriptTokenBucket   = "token_bucket"
 	redisScriptLeakyBucket   = "leaky_bucket"
 )
+
+// redisKeyBase returns the shared part of a key's Redis names. The {hash tag} puts
+// all of them in one Redis Cluster slot, which multi-key scripts require. Redis
+// ignores an empty tag, so keys that would produce "{}" get a "_" inside the tag
+// and a separate namespace, which keeps them distinct from every other key.
+func redisKeyBase(prefix, key string) string {
+	if key == "" || key[0] == '}' {
+		return prefix + ":_:{_" + key + "}"
+	}
+	return prefix + ":{" + key + "}"
+}
 
 func clampDuration(d time.Duration) time.Duration {
 	if d < 0 {
@@ -91,6 +103,10 @@ func buildRedisScriptResult(limit int, values []int64) (core.Result, error) {
 func failOpenHandler(start time.Time, err error, failOpen bool, m core.MetricsCollector, limit int) (core.Result, error, bool) {
 	if err == nil {
 		return core.Result{}, nil, false
+	}
+	// A canceled request is the caller leaving, not a backend error.
+	if recorder, ok := m.(core.ErrorRecorder); ok && !errors.Is(err, context.Canceled) {
+		recorder.IncError()
 	}
 	if failOpen {
 		m.ObserveLatency(time.Since(start))

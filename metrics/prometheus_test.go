@@ -29,6 +29,23 @@ func TestPromMetrics_IncDeny(t *testing.T) {
 	pm.IncDeny()
 }
 
+func TestPromMetrics_IncError(t *testing.T) {
+	pm := NewPrometheusCollector("test_error", "sub")
+	pm.IncError()
+
+	reg := prometheus.NewRegistry()
+	if err := reg.Register(pm.errors); err != nil {
+		t.Fatal(err)
+	}
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mfs[0].GetMetric()[0].GetCounter().GetValue(); got != 1 {
+		t.Fatalf("backend errors = %v, want 1", got)
+	}
+}
+
 func TestPromMetrics_ObserveLatency(t *testing.T) {
 	pm := NewPrometheusCollector("test_latency", "sub")
 	pm.ObserveLatency(100 * time.Millisecond)

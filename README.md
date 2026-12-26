@@ -20,7 +20,7 @@
 
 GoRL is a modular, production-minded rate limiter library for Go. Four algorithms, in-memory or atomic Redis Lua state, per-resource policies, Prometheus metrics, and middleware for `net/http`, Gin, Fiber, and Echo behind one small API.
 
-> **At a glance:** Lock-sharded in-memory execution down to **~67 ns/op** (parallel Fixed Window), single round-trip **atomic Redis Lua** scripts for all 4 algorithms, and built-in `FailOpen` / `FailClose` behavior.
+> **At a glance:** Lock-sharded in-memory execution down to **~58 ns/op** (parallel Fixed Window), single round-trip **atomic Redis Lua** scripts for all 4 algorithms, and built-in `FailOpen` / `FailClose` behavior.
 
 ---
 
@@ -54,9 +54,10 @@ GoRL is a modular, production-minded rate limiter library for Go. Four algorithm
 ## Features
 
 * **Algorithms**: Fixed Window, Sliding Window, Token Bucket, Leaky Bucket
-* **Storage**: In-memory, Redis, or any custom store (via `Storage` interface)
+* **Storage**: In-memory, Redis, Redis Cluster (with your own client), or any custom store (via `Storage` interface)
 * **Atomic Redis Execution**: Built-in Redis-backed limiters use Lua-scripted state transitions
-* **Fail-Open / Fail-Close**: Configurable policy on backend errors
+* **Fail-Open / Fail-Close / Local Fallback**: Configurable policy on backend errors
+* **Remembered Denials**: Optional `LocalDenyCache` answers repeated requests from an already denied key without asking Redis
 * **Key Extraction**: Built-in strategies (remote IP, trusted-proxy forwarded IP, header, path) or custom
 * **Resource-Scoped Policies**: Optional per-resource overrides while keeping a shared store and strategy
 * **Metrics Collector**: Optional abstraction for counters and histograms, zero-cost when unused
@@ -404,11 +405,16 @@ func main() {
 }
 ```
 
+The collector exports `allow_total`, `deny_total`, `request_duration_seconds` and
+`backend_errors_total`. Alert on the last one: with `FailOpen` or `LocalFallback` it is the
+only sign that the backend is failing. A custom collector receives the same signal by
+implementing `core.ErrorRecorder`.
+
 ## Benchmarks
 
 Every figure is the **median of 10 samples** summarized with `benchstat`, measured
 on Apple M4 with Go 1.26.0 against the current release. Redis figures used Redis
-7.4.10 in a local `redis:7-alpine` container. `±` is the sample spread.
+7.4.12 in a local `redis:7-alpine` container. `±` is the sample spread.
 
 ```bash
 GORL_REDIS_URL=redis://127.0.0.1:6379/0 \
@@ -416,7 +422,7 @@ go test ./internal/algorithms \
   -run=^$ \
   -bench='^Benchmark(Redis_)?(FixedWindow|SlidingWindow|TokenBucket|LeakyBucket)_' \
   -benchmem \
-  -benchtime=1s \
+  -benchtime=0.3s \
   -count=10 | tee results.txt
 
 benchstat results.txt
@@ -438,17 +444,17 @@ Time per operation (ns/op):
 
 | Algorithm | Single key | Multi key | Denied | Parallel, single key | Parallel, multi key |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fixed Window | 209.3 ± 1% | 221.8 ± 0% | 211.2 ± 4% | 204.2 ± 4% | **67.3 ± 4%** |
-| Sliding Window | 524.2 ± 13% | 497.9 ± 15% | 399.6 ± 2% | 604.8 ± 2% | **265.8 ± 4%** |
-| Token Bucket | 484.3 ± 3% | 548.0 ± 1% | 492.9 ± 1% | 703.5 ± 3% | **367.2 ± 6%** |
-| Leaky Bucket | 467.2 ± 2% | 520.8 ± 2% | 456.8 ± 1% | 616.8 ± 8% | **328.1 ± 7%** |
+| Fixed Window | 212.0 ± 9% | 220.8 ± 5% | 210.1 ± 3% | 259.3 ± 3% | **57.7 ± 15%** |
+| Sliding Window | 550.0 ± 24% | 534.4 ± 15% | 410.0 ± 9% | 542.8 ± 4% | **189.9 ± 21%** |
+| Token Bucket | 529.0 ± 41% | 549.5 ± 14% | 480.3 ± 7% | 589.2 ± 4% | **243.0 ± 19%** |
+| Leaky Bucket | 539.3 ± 37% | 570.9 ± 16% | 500.9 ± 10% | 605.7 ± 5% | **245.2 ± 21%** |
 
 Allocations are constant per algorithm across every scenario: Fixed Window
 4 allocs/op (64–72 B/op), Sliding Window 9 allocs/op (168–192 B/op), Token Bucket
 and Leaky Bucket 12 allocs/op (272–288 B/op).
 
-The two parallel columns are the interesting pair. `Parallel, single key` is
-slower than the sequential case because one key must stay serialized, while
+The two parallel columns are the interesting pair. `Parallel, single key`
+gains nothing over the sequential case because one key must stay serialized, while
 `Parallel, multi key` is the fastest column because unrelated keys hold different
 lock shards and run concurrently. See
 [Concurrency and lock sharding](https://gorl.aynacialiriza.com/docs/architecture/concurrency)
@@ -460,19 +466,71 @@ Time per operation (µs/op):
 
 | Algorithm | Single key | Multi key | Denied | Parallel, single key | Parallel, multi key |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fixed Window | 95.2 ± 2% | 95.6 ± 7% | 95.4 ± 6% | 37.5 ± 19% | 44.8 ± 12% |
-| Sliding Window | 123.9 ± 11% | 130.5 ± 23% | 124.1 ± 2% | 48.9 ± 7% | 48.3 ± 3% |
-| Token Bucket | 118.2 ± 4% | 119.9 ± 4% | 119.6 ± 2% | 49.2 ± 8% | 48.2 ± 5% |
-| Leaky Bucket | 118.0 ± 7% | 121.0 ± 4% | 118.8 ± 3% | 47.0 ± 3% | 48.4 ± 3% |
+| Fixed Window | 168.9 ± 21% | 160.7 ± 2% | 154.7 ± 4% | 60.1 ± 3% | 59.8 ± 4% |
+| Sliding Window | 166.0 ± 6% | 166.6 ± 5% | 165.7 ± 7% | 59.5 ± 4% | 58.6 ± 7% |
+| Token Bucket | 165.0 ± 4% | 162.5 ± 5% | 163.8 ± 6% | 60.0 ± 4% | 60.0 ± 3% |
+| Leaky Bucket | 166.3 ± 7% | 163.3 ± 3% | 163.5 ± 7% | 60.5 ± 4% | 59.3 ± 7% |
 
-Allocations per operation: Fixed Window 16–17 allocs (456–476 B), Sliding Window
-31–32 allocs (~1.03–1.08 KiB), Token Bucket 26–27 allocs (880–916 B), Leaky
-Bucket 27 allocs (888–924 B).
+Allocations per operation: Fixed Window 16–17 allocs (456–490 B), Sliding Window
+26–27 allocs (~1.01–1.08 KiB), Token Bucket 23–24 allocs (896–947 B), Leaky
+Bucket 24 allocs (904–954 B).
 
 Redis numbers are dominated by network round-trip time, not by GoRL. That is why
-the parallel columns are roughly twice as fast: concurrent goroutines overlap
+the parallel columns are more than twice as fast: concurrent goroutines overlap
 their round trips. Compare Redis figures only against each other on the same host
 and network path, never against the in-memory table.
+
+### Latency Percentiles
+
+`BenchmarkLatency_Redis` times every call and compares `LocalDenyCache` off and on.
+Sliding Window, in µs, off → on:
+
+| Traffic | p50 | p95 | p99 | Significant? |
+| --- | ---: | ---: | ---: | --- |
+| Allowed only | 157 → 157 | 176 → 176 | 337 → 422 | no (p = 0.26, 0.70, 0.28) |
+| Denied only | 165 → 0.17 | 186 → 0.21 | 352 → 0.25 | yes (p < 0.001) |
+| 9 denied per allowed | 159 → 0.29 | 177 → 150 | 329 → 164 | yes (p < 0.001) |
+| Normal client, 16 abusive clients | 433 → 153 | 1334 → 173 | 1563 → 397 | yes (p < 0.001) |
+| Normal client, 64 abusive clients | 1408 → 155 | 2304 → 180 | 2908 → 644 | yes (p < 0.001) |
+
+![Normal client latency with 64 abusive clients, without and with remembered denials. p50: 1408 and 155 µs, p95: 2304 and 180 µs, p99: 2908 and 644 µs.](assets/latency-under-abuse.svg)
+
+The chart shows the last row. Without abusive traffic, allowed requests do not get faster.
+
+The last two rows measure only the normal client. Each abusive client is over its limit and
+sends at most one request per millisecond. The other algorithms show the same pattern. The
+cache costs allowed requests one extra allocation (112 B) and no measurable time.
+
+`BenchmarkLatency_InMemory`, in ns, allowed requests. The clock on this machine ticks about
+every 42 ns and reading it is part of each figure:
+
+| Algorithm | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Fixed Window | 250 | 292 | 334 |
+| Sliding Window | 459 | 541 | 584 |
+| Token Bucket | 500 | 542 | 625 |
+| Leaky Bucket | 480 | 542 | 625 |
+
+Figures are medians of 10 runs on an Apple M4 laptop with Go 1.26.0 and Redis 7.4.12 in
+Docker. p-values are `benchstat`'s Mann-Whitney U test with one run, not one request, as the
+sample. With 80 latency comparisons in the full table about four fall below 0.05 by chance,
+so treat only p < 0.0006 (0.05 / 80) as a difference. Alternate the order of the two sides so
+that machine drift does not favor one, and run allowed traffic by itself. Right after the
+abusive clients, Redis still answers slower and the side without the cache looks worse:
+
+```bash
+export GORL_REDIS_URL=redis://127.0.0.1:6379/0
+for i in $(seq 10); do
+  if ((i % 2)); then order="off on"; else order="on off"; fi
+  for traffic in allowed 'denied|mixed|bystander'; do
+    for cache in $order; do
+      go test . -run='^$' -bench="Latency_Redis/algo/traffic=($traffic)/cache=$cache\$" -benchtime=0.3s
+    done
+  done
+done | tee latency.txt
+
+benchstat -col /cache latency.txt
+```
 
 These are comparative figures from one machine, not latency guarantees. See
 [Benchmarking methodology](https://gorl.aynacialiriza.com/docs/contributing/benchmarking) for the control
@@ -528,8 +586,80 @@ store, err := redis.NewRedisStore("redis://localhost:6379/0")
 For production latency budgets, `RedisURL` accepts standard `go-redis` query
 parameters such as `dial_timeout`, `read_timeout`, `write_timeout`, and
 `pool_size` (for example,
-`redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&pool_size=32`).
+`redis://localhost:6379/0?dial_timeout=500ms&read_timeout=200ms&write_timeout=200ms&max_retries=-1&pool_size=32`).
+`max_retries=-1` turns retries off; by default a timed-out call is retried three times,
+which multiplies the wait. A deadline on the context passed to `Allow` also bounds the call.
 See [Redis in Production](https://gorl.aynacialiriza.com/docs/guides/redis-production) for deployment guidance.
+
+For Redis Cluster, Sentinel, or custom TLS and authentication, pass your own
+`go-redis` client:
+
+```go
+import (
+  "github.com/AliRizaAynaci/gorl/v2"
+  "github.com/AliRizaAynaci/gorl/v2/core"
+  gorlredis "github.com/AliRizaAynaci/gorl/v2/storage/redis"
+  "github.com/redis/go-redis/v9"
+)
+
+client := redis.NewClusterClient(&redis.ClusterOptions{
+  Addrs: []string{"redis-1:6379", "redis-2:6379", "redis-3:6379"},
+})
+defer client.Close()
+
+store, err := gorlredis.NewRedisStoreFromClient(client)
+if err != nil {
+  panic(err)
+}
+
+limiter, err := gorl.NewWithStore(core.Config{
+  Strategy: core.SlidingWindow,
+  Limit:    100,
+  Window:   time.Minute,
+}, store)
+```
+
+You own that client: closing the limiter leaves it open. Leave `RedisURL` empty.
+`NewResourceLimiterWithStore` does the same for resource-scoped limits.
+
+Limiters that share a Redis database and a strategy also share the counter of any key
+they have in common. Give each limiter its own keys, for example `api:user-1` and
+`login:user-1`, or use one resource-scoped limiter.
+
+Set `ContextTimeoutEnabled: true` in your client's options. Without it `go-redis` ignores
+context deadlines while waiting for a reply, and `LocalFallback` cannot cut off a slow Redis.
+
+#### When Redis is slow or down
+
+| Setting | Behavior |
+| --- | --- |
+| default (fail-close) | `Allow` returns the error |
+| `FailOpen: true` | every request is allowed |
+| `LocalFallback: true` | each instance keeps limiting from its own memory |
+
+With `LocalFallback`, GoRL waits at most 100ms for Redis. After 5 failures in a row it
+stops asking and sends one request per second to check whether Redis is back. While it is
+down each instance counts from zero on its own, so together the instances can allow the
+configured limit times the number of instances, on top of what Redis already allowed in the
+same window. It cannot be combined with `FailOpen`, and Redis must
+still be reachable when a limiter is created from `RedisURL`.
+
+#### Taking denied traffic off Redis
+
+`LocalDenyCache: true` remembers a Redis denial in process memory until its `RetryAfter`
+has passed and answers repeated requests for that key from there. The limit stays exact,
+because Redis would have denied those requests too. Allowed requests always go to Redis, so
+this helps with abusive or misbehaving clients, not with traffic that stays under its limit.
+See [Latency Percentiles](#latency-percentiles) for measurements.
+
+If you unblock a client by deleting its key in Redis, instances that already denied it keep
+doing so until `RetryAfter` has passed.
+
+Combined with `LocalFallback`, remembered denials are checked first. A client that Redis
+already denied therefore stays denied during an outage instead of getting a fresh local quota.
+
+Both settings are also available on `ResourceConfig` and in config files as
+`local_fallback` and `local_deny_cache`.
 
 * **Execution**: fixed window uses an atomic counter+TTL script; the other built-in algorithms use algorithm-specific Lua scripts
 * **TTL Management**: handled inside the Redis script path
@@ -556,11 +686,9 @@ By default, `gorl.New(cfg core.Config)` selects:
 * **Redis** (when `cfg.RedisURL` is set)
 * **In-memory** (otherwise)
 
-To contribute or wire an additional storage backend (such as JetStream or DynamoDB):
-
-1. **Create** a package under `storage/yourmodule` that implements [`storage.Storage`](storage/storage.go) (`Incr`, `Get`, `Set`, `Close`).
-2. **Extend** `core.Config` (and `core.ResourceConfig` if applicable) in [`core/core.go`](core/core.go) and [`core/resource.go`](core/resource.go) with the backend's connection option.
-3. **Wire** the constructor in `newStore` inside [`limiter.go`](limiter.go).
+To use another backend (such as JetStream or DynamoDB), implement
+[`storage.Storage`](storage/storage.go) (`Incr`, `Get`, `Set`, `Close`) and pass it to
+`gorl.NewWithStore` or `gorl.NewResourceLimiterWithStore`. Closing the limiter closes the store.
 
 > **Note:** Built-in algorithms use in-process sharded locks on the generic `storage.Storage` path (`Get`/`Set`/`Incr`). For multi-instance atomic state transitions, see [Distributed Semantics](https://gorl.aynacialiriza.com/docs/architecture/distributed-semantics).
 

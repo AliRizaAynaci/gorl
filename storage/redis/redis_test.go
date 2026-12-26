@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	goredis "github.com/redis/go-redis/v9"
 )
 
 func TestNewRedisStore_InvalidURL(t *testing.T) {
@@ -232,5 +234,21 @@ func TestRedisStore_ClosedClientReturnsErrors(t *testing.T) {
 	}
 	if _, err := s.EvalScript(ctx, scriptTokenBucket, []string{"a", "b"}); err == nil {
 		t.Error("EvalScript: expected error")
+	}
+}
+
+func TestNewRedisStoreFromClient(t *testing.T) {
+	if _, err := NewRedisStoreFromClient(nil); err == nil {
+		t.Fatal("expected error for nil client")
+	}
+
+	cluster := goredis.NewClusterClient(&goredis.ClusterOptions{Addrs: []string{"127.0.0.1:1"}})
+	defer cluster.Close()
+	store, err := NewRedisStoreFromClient(cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.(*RedisStore).Client(); got != nil {
+		t.Fatalf("Client() = %v, want nil for a cluster client", got)
 	}
 }

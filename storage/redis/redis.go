@@ -3,6 +3,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -14,7 +15,8 @@ import (
 // RedisStore implements the storage.Storage interface using a Redis backend.
 // It also exposes Lua-scripted helpers for atomic multi-key state transitions.
 type RedisStore struct {
-	client *goredis.Client
+	client     goredis.UniversalClient
+	ownsClient bool
 }
 
 // NewRedisStore parses the URL and returns a Redis-backed Storage.
@@ -24,6 +26,8 @@ func NewRedisStore(redisURL string) (storage.Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
+	// Without this go-redis ignores context deadlines while reading and writing.
+	opt.ContextTimeoutEnabled = true
 	client := goredis.NewClient(opt)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -34,8 +38,22 @@ func NewRedisStore(redisURL string) (storage.Storage, error) {
 	}
 
 	return &RedisStore{
-		client: client,
+		client:     client,
+		ownsClient: true,
 	}, nil
+}
+
+// NewRedisStoreFromClient returns a Redis-backed Storage that uses an existing
+// go-redis client, such as a Cluster or Sentinel client or one with custom TLS
+// or authentication. The connection is not checked here.
+//
+// The caller keeps ownership of the client: Close on the store, or on a limiter
+// built from it, leaves the client open.
+func NewRedisStoreFromClient(client goredis.UniversalClient) (storage.Storage, error) {
+	if client == nil {
+		return nil, errors.New("redis client must not be nil")
+	}
+	return &RedisStore{client: client}, nil
 }
 
 // Incr atomically increments the numeric value at key by 1.
@@ -74,12 +92,19 @@ func (s *RedisStore) Set(ctx context.Context, key string, val float64, ttl time.
 	return s.client.Set(ctx, key, val, ttl).Err()
 }
 
-// Close closes the underlying Redis client connection.
+// Close closes the underlying Redis client if the store created it.
+// A client passed to NewRedisStoreFromClient stays open.
 func (s *RedisStore) Close() error {
+	if !s.ownsClient {
+		return nil
+	}
 	return s.client.Close()
 }
 
 // Client returns the underlying go-redis client for advanced usage.
+// It returns nil when the store was built from another client type, such as
+// *redis.ClusterClient.
 func (s *RedisStore) Client() *goredis.Client {
-	return s.client
+	client, _ := s.client.(*goredis.Client)
+	return client
 }

@@ -131,9 +131,10 @@ func (l *LeakyBucketLimiter) allowGeneric(ctx context.Context, start time.Time, 
 }
 
 func (l *LeakyBucketLimiter) allowRedis(ctx context.Context, start time.Time, runner redisScriptRunner, key string) (core.Result, error) {
+	base := redisKeyBase(l.prefix, key)
 	keys := []string{
-		fmt.Sprintf("%s:{%s}:water", l.prefix, key),
-		fmt.Sprintf("%s:{%s}:leak", l.prefix, key),
+		base + ":water",
+		base + ":leak",
 	}
 
 	values, err := runner.EvalScript(

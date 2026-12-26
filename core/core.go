@@ -38,12 +38,23 @@ type Config struct {
 	Window   time.Duration // Time window duration
 	RedisURL string        // Redis connection string for distributed mode
 	FailOpen bool          // If true, allow requests when backend is unavailable
+	// LocalFallback keeps limiting from process memory while the backend is slow or
+	// unavailable. Each instance then counts on its own and can allow up to Limit, on top
+	// of what the backend already allowed. Cannot be combined with FailOpen.
+	LocalFallback bool
+	// LocalDenyCache answers repeated requests for an already denied key from process
+	// memory until RetryAfter has passed, without asking the backend. Clearing a key in
+	// the backend by hand does not take effect on an instance until then.
+	LocalDenyCache bool
 	// Optional: metrics collector (nil → NoopMetrics)
 	Metrics MetricsCollector
 }
 
 // Validate checks the configuration for common errors.
 func (c Config) Validate() error {
+	if err := validateFailurePolicy(c.FailOpen, c.LocalFallback); err != nil {
+		return err
+	}
 	return validateLimitWindow(c.Limit, c.Window)
 }
 
