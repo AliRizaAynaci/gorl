@@ -16,6 +16,8 @@ const (
 	fallbackTimeout  = 100 * time.Millisecond
 	breakerThreshold = 5
 	breakerCooldown  = time.Second
+	// A caller deadline that expires sooner than this is not held against the backend.
+	minBackendWait = 20 * time.Millisecond
 )
 
 // localState is the in-process state shared by every limiter built on one backend.
@@ -41,7 +43,7 @@ type fallbackLimiter struct {
 }
 
 func (f *fallbackLimiter) Allow(ctx context.Context, key string) (core.Result, error) {
-	if f.breaker.tryAcquire(f.breaker.now()) {
+	if start := f.breaker.now(); f.breaker.tryAcquire(start) {
 		remoteCtx, cancel := context.WithTimeout(ctx, fallbackTimeout)
 		res, err := f.remote.Allow(remoteCtx, key)
 		cancel()
@@ -49,13 +51,22 @@ func (f *fallbackLimiter) Allow(ctx context.Context, key string) (core.Result, e
 			f.breaker.recordSuccess()
 			return res, nil
 		}
-		// The caller went away; that says nothing about the backend.
-		if errors.Is(ctx.Err(), context.Canceled) {
+		// Callers may control their own deadline (gRPC clients do), so a canceled or
+		// very short call must neither open the breaker nor use up its probe.
+		now := f.breaker.now()
+		if errors.Is(ctx.Err(), context.Canceled) || (deadlinePassed(ctx) && now-start < minBackendWait) {
+			f.breaker.releaseProbe(now)
 			return res, err
 		}
-		f.breaker.recordFailure(f.breaker.now())
+		f.breaker.recordFailure(now)
 	}
 	return f.local.Allow(ctx, key)
+}
+
+// deadlinePassed compares times because a socket timeout can surface just before ctx.Err is set.
+func deadlinePassed(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 func (f *fallbackLimiter) Close() error {
@@ -91,6 +102,11 @@ func (b *circuitBreaker) recordSuccess() {
 	if b.failures.Load() != 0 {
 		b.failures.Store(0)
 	}
+}
+
+// releaseProbe lets the next call probe right away. It has no effect while closed.
+func (b *circuitBreaker) releaseProbe(now time.Duration) {
+	b.retryAt.Store(int64(now))
 }
 
 func (b *circuitBreaker) recordFailure(now time.Duration) {

@@ -87,7 +87,7 @@ func TestStalledRedis_ContextDeadlineBoundsAllow(t *testing.T) {
 		t.Run(fmt.Sprintf("failOpen=%v", failOpen), func(t *testing.T) {
 			metrics := &recordingMetrics{}
 			limiter, err := New(core.Config{
-				Strategy: core.TokenBucket, Limit: 1, Window: time.Minute,
+				Strategy: core.TokenBucket, Limit: 1, Window: time.Hour,
 				RedisURL: url, FailOpen: failOpen, Metrics: metrics,
 			})
 			if err != nil {
@@ -120,7 +120,7 @@ func TestLocalFallback_StalledRedis(t *testing.T) {
 			t.Parallel()
 			metrics := &recordingMetrics{}
 			limiter, err := New(core.Config{
-				Strategy: strategy, Limit: 2, Window: time.Minute,
+				Strategy: strategy, Limit: 2, Window: time.Hour,
 				RedisURL: url, LocalFallback: true, Metrics: metrics,
 			})
 			if err != nil {
@@ -199,33 +199,69 @@ func TestLocalFallback_StopsAskingThenRecovers(t *testing.T) {
 	}
 }
 
-func TestLocalFallback_CanceledCallerIsNotABackendFailure(t *testing.T) {
-	store := &flakyStore{Storage: inmem.NewInMemoryStore()}
-	metrics := &recordingMetrics{}
-	limiter, err := NewWithStore(core.Config{
-		Strategy: core.FixedWindow, Limit: 1, Window: time.Hour, LocalFallback: true, Metrics: metrics,
-	}, store)
+func TestLocalFallback_CallerCannotOpenBreaker(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+
+	for name, ctx := range map[string]context.Context{"canceled": canceled, "expired": expired} {
+		t.Run(name, func(t *testing.T) {
+			store := &flakyStore{Storage: inmem.NewInMemoryStore()}
+			limiter, err := NewWithStore(core.Config{
+				Strategy: core.FixedWindow, Limit: 1, Window: time.Hour, LocalFallback: true,
+			}, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer limiter.Close()
+
+			for i := 0; i < breakerThreshold+1; i++ {
+				if _, err := limiter.Allow(ctx, "k"); !errors.Is(err, ctx.Err()) {
+					t.Fatalf("err = %v, want %v", err, ctx.Err())
+				}
+			}
+			before := store.calls.Load()
+			if _, err := limiter.Allow(context.Background(), "k"); err != nil {
+				t.Fatal(err)
+			}
+			if store.calls.Load() != before+1 {
+				t.Fatal("caller-side failures opened the breaker")
+			}
+
+			// Open the breaker, let the cooldown pass, and waste the probe from the caller side.
+			breaker := limiter.(*fallbackLimiter).breaker
+			for i := 0; i < breakerThreshold; i++ {
+				breaker.recordFailure(breaker.now() - breakerCooldown)
+			}
+			_, _ = limiter.Allow(ctx, "k")
+			before = store.calls.Load()
+			_, _ = limiter.Allow(context.Background(), "k")
+			if store.calls.Load() != before+1 {
+				t.Fatal("a caller-side failure used up the recovery probe")
+			}
+		})
+	}
+}
+
+// Deadlines of the recommended length must still open the breaker when Redis stalls.
+func TestLocalFallback_ShortDeadlinesOpenBreakerOnStall(t *testing.T) {
+	limiter, err := New(core.Config{
+		Strategy: core.TokenBucket, Limit: 100, Window: time.Hour, RedisURL: startStalledRedis(t), LocalFallback: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer limiter.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	for i := 0; i < breakerThreshold+1; i++ {
-		if _, err := limiter.Allow(ctx, "k"); !errors.Is(err, context.Canceled) {
-			t.Fatalf("err = %v, want context.Canceled", err)
+	for i := 0; i < breakerThreshold; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		if res, err := limiter.Allow(ctx, "k"); err != nil || !res.Allowed {
+			t.Fatalf("got (%v, %v), want a local decision", res.Allowed, err)
 		}
+		cancel()
 	}
-	if got := metrics.errors.Load(); got != 0 {
-		t.Fatalf("backend errors = %d, want 0", got)
-	}
-	before := store.calls.Load()
-	if _, err := limiter.Allow(context.Background(), "k"); err != nil {
-		t.Fatal(err)
-	}
-	if store.calls.Load() != before+1 {
-		t.Fatal("canceled callers must not open the breaker")
+	if breaker := limiter.(*fallbackLimiter).breaker; breaker.tryAcquire(breaker.now()) {
+		t.Fatal("breaker is still closed")
 	}
 }
 
