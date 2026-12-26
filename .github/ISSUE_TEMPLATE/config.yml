@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
-    url: https://alirizaaynaci.github.io/gorl/
+    url: https://gorl.aynacialiriza.com
     about: Guides, algorithm selection, middleware setup, and production Redis reference.
   - name: GitHub Discussions
     url: https://github.com/AliRizaAynaci/gorl/discussions

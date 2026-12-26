@@ -1,0 +1,89 @@
+name: Redirect old documentation
+
+# The documentation moved to https://gorl.aynacialiriza.com. GitHub Pages cannot send
+# HTTP redirects, so each old address gets a page that forwards to its new one.
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pages-redirect.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Build redirect pages
+        run: |
+          redirect() { # <file> <new address>
+            mkdir -p "$(dirname "$1")"
+            cat > "$1" <<HTML
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <title>GoRL documentation has moved</title>
+          <link rel="canonical" href="$2">
+          <script>location.replace("$2" + location.hash)</script>
+          <meta http-equiv="refresh" content="0; url=$2">
+          <p>This page has moved to <a href="$2">$2</a>.</p>
+          </html>
+          HTML
+          }
+          redirect site/index.html https://gorl.aynacialiriza.com/
+          redirect site/404.html https://gorl.aynacialiriza.com/docs
+          while read -r page; do
+            redirect "site/$page/index.html" "https://gorl.aynacialiriza.com/docs/$page"
+          done <<PAGES
+          architecture/concurrency
+          architecture/distributed-semantics
+          architecture/package-map
+          architecture/request-lifecycle
+          architecture/system-overview
+          concepts/algorithms
+          concepts/keys-and-resources
+          concepts/rate-limiting
+          concepts/results-and-headers
+          contributing
+          contributing/benchmarking
+          contributing/docs-style
+          examples
+          examples/configuration-file
+          examples/custom-extractor
+          examples/echo
+          examples/fiber
+          examples/gin
+          examples/in-memory
+          examples/net-http
+          examples/prometheus
+          examples/redis
+          examples/resource-scoped
+          guides/configuration
+          guides/failure-policy
+          guides/getting-started
+          guides/middleware
+          guides/quickstart
+          guides/redis-production
+          guides/storage-and-observability
+          guides/troubleshooting
+          reference/public-api
+          PAGES
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

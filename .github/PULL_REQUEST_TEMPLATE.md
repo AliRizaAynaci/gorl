@@ -18,5 +18,5 @@
 
 - [ ] `go fmt ./...` and `go vet ./...` pass cleanly
 - [ ] `go test -race ./...` passes (including Redis tests if storage/scripts changed)
-- [ ] Public API changes are documented in GoDoc and `docs/` / `README.md` (if applicable)
+- [ ] Public API changes are documented in GoDoc and `README.md` (if applicable)
 - [ ] Commit messages follow Conventional Commits (see `CONTRIBUTING.md`)
